@@ -1,6 +1,6 @@
-fastapi[standard]==0.116.1
-uvicorn==0.35.0
-httpx==0.28.1
-pydantic==2.10.6
-google-genai==1.14.0
-pytest==8.3.5
+fastapi[standard]
+uvicorn
+httpx
+pydantic
+google-genai
+pytest
