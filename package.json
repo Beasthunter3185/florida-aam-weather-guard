@@ -1,0 +1,12 @@
+{
+  "name": "florida-aam-weather-guard",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@google/genai": "^1.52.0",
+    "express": "^5.3.0"
+  }
+}

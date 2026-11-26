@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Florida AAM Weather Risk Guard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 0.75rem; font-weight: 600; }
+    select, input, button { padding: 0.45rem 0.65rem; margin-top: 0.25rem; }
+    button { margin-top: 1rem; cursor: pointer; font-weight: 600; }
+    pre { background: #f4f4f6; padding: 1rem; border-radius: 6px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>Florida AAM Weather Risk Guard</h1>
+  <p>Deterministic flight-risk evaluator for Advanced Air Mobility corridors.</p>
+
+  <form id="assessForm">
+    <label>
+      Aircraft Preset
+      <select id="aircraft_preset">
+        <option value="evtol_joby">Joby S4 (Tilt-Rotor Air Taxi)</option>
+        <option value="evtol_archer">Archer Midnight (eVTOL)</option>
+        <option value="regional_ctol">Regional Electric CTOL (9-Pax)</option>
+        <option value="cargo_drone">Part 135 Autonomous Cargo UAS</option>
+      </select>
+    </label>
+
+    <label>
+      Weather / Storm Scenario
+      <select id="storm_preset">
+        <option value="live">Live Baseline</option>
+        <option value="small">Small: Sea-Breeze Gusts</option>
+        <option value="medium" selected>Medium: I-4 Squall Line</option>
+        <option value="large">Large: Severe Microburst Cell</option>
+      </select>
+    </label>
+
+    <label>
+      Route Distance (NM)
+      <input type="number" id="route_distance_nm" value="35" min="1" max="500" step="1" />
+    </label>
+
+    <label>
+      Flight Heading (deg)
+      <input type="number" id="flight_heading_deg" value="65" min="0" max="359" step="1" />
+    </label>
+
+    <button type="submit">Evaluate Flight Risk</button>
+  </form>
+
+  <h2>Result</h2>
+  <pre id="output">Submit the form to run an assessment.</pre>
+
+  <script>
+    const form = document.getElementById("assessForm");
+    const output = document.getElementById("output");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        aircraft_preset: document.getElementById("aircraft_preset").value,
+        storm_preset: document.getElementById("storm_preset").value,
+        route_distance_nm: Number(document.getElementById("route_distance_nm").value),
+        flight_heading_deg: Number(document.getElementById("flight_heading_deg").value),
+        data_age_minutes: 5
+      };
+
+      const res = await fetch("/api/assess", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      output.textContent = JSON.stringify(data, null, 2);
+    });
+  </script>
+</body>
+</html>
