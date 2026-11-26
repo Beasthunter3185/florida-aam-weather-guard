@@ -8,7 +8,7 @@
     body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; }
     label { display: block; margin-top: 0.75rem; font-weight: 600; }
     select, input, button { padding: 0.45rem 0.65rem; margin-top: 0.25rem; }
-    button { margin-top: 1rem; cursor: pointer; font-weight: 600; }
+    button { margin-top: 1rem; margin-right: 0.5rem; cursor: pointer; font-weight: 600; }
     pre { background: #f4f4f6; padding: 1rem; border-radius: 6px; overflow-x: auto; }
   </style>
 </head>
@@ -38,6 +38,16 @@
     </label>
 
     <label>
+      Florida Weather Station (for Live METAR)
+      <select id="station">
+        <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
+        <option value="KTPA">Tampa International (KTPA)</option>
+        <option value="KMCO">Orlando International (KMCO)</option>
+        <option value="KDAB">Daytona Beach International (KDAB)</option>
+      </select>
+    </label>
+
+    <label>
       Route Distance (NM)
       <input type="number" id="route_distance_nm" value="35" min="1" max="500" step="1" />
     </label>
@@ -48,32 +58,73 @@
     </label>
 
     <button type="submit">Evaluate Flight Risk</button>
+    <button type="button" id="briefingBtn" disabled>Generate Plain-English Briefing</button>
   </form>
 
   <h2>Result</h2>
   <pre id="output">Submit the form to run an assessment.</pre>
 
+  <h2>Plain-English Briefing</h2>
+  <pre id="briefingOutput">Run an assessment first, then click "Generate Plain-English Briefing".</pre>
+
   <script>
     const form = document.getElementById("assessForm");
     const output = document.getElementById("output");
+    const briefingBtn = document.getElementById("briefingBtn");
+    const briefingOutput = document.getElementById("briefingOutput");
+
+    let lastAssessment = null;
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+
       const payload = {
         aircraft_preset: document.getElementById("aircraft_preset").value,
         storm_preset: document.getElementById("storm_preset").value,
+        station: document.getElementById("station").value,
         route_distance_nm: Number(document.getElementById("route_distance_nm").value),
         flight_heading_deg: Number(document.getElementById("flight_heading_deg").value),
-        data_age_minutes: 5
+        data_age_minutes: 5,
       };
 
-      const res = await fetch("/api/assess", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      output.textContent = JSON.stringify(data, null, 2);
+      output.textContent = "Evaluating flight risk...";
+
+      try {
+        const res = await fetch("/api/assess", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        output.textContent = JSON.stringify(data, null, 2);
+
+        lastAssessment = data;
+        briefingBtn.disabled = false;
+        briefingOutput.textContent = "Click 'Generate Plain-English Briefing' to summarize this assessment.";
+      } catch (err) {
+        output.textContent = `Error: ${err.message}`;
+      }
+    });
+
+    briefingBtn.addEventListener("click", async () => {
+      if (!lastAssessment) return;
+
+      briefingBtn.disabled = true;
+      briefingOutput.textContent = "Generating plain-English briefing...";
+
+      try {
+        const res = await fetch("/api/briefing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assessment: lastAssessment }),
+        });
+        const data = await res.json();
+        briefingOutput.textContent = data.briefing || data.error || "No briefing returned.";
+      } catch (err) {
+        briefingOutput.textContent = `Error: ${err.message}`;
+      } finally {
+        briefingBtn.disabled = false;
+      }
     });
   </script>
 </body>

@@ -5,8 +5,10 @@ import { GoogleGenAI } from "@google/genai";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
+  FLORIDA_STATIONS,
   resolveAircraft,
   computeSegmentRisk,
+  fetchLiveMetar,
 } from "./riskEngine.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -27,11 +29,12 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-app.post("/api/assess", (req, res) => {
+app.post("/api/assess", async (req, res) => {
   const {
     aircraft_preset = "evtol_joby",
     custom_aircraft = null,
     storm_preset = "medium",
+    station = "KLAL",
     route_distance_nm = 35,
     flight_heading_deg = 65,
     data_age_minutes = 5,
@@ -39,28 +42,54 @@ app.post("/api/assess", (req, res) => {
 
   const aircraft = resolveAircraft(aircraft_preset, custom_aircraft);
   const isSimulated = storm_preset !== "live";
-  const weather = STORM_PRESETS[storm_preset] || {
-    label: "Live Baseline",
-    wspd: 8,
-    wgst: 12,
-    wdir: 110,
-    visib: 10.0,
-    ceiling_ft: 6000,
-    wxString: "",
-  };
+
+  let weather;
+  let stormLabel;
+  let effectiveAgeMinutes = Number(data_age_minutes ?? 5);
+  let liveMeta = null;
+
+  if (!isSimulated) {
+    try {
+      const live = await fetchLiveMetar(station);
+      weather = live.weather;
+      stormLabel = live.label;
+      effectiveAgeMinutes = live.dataAgeMinutes;
+      liveMeta = { station: live.station, rawOb: live.rawOb };
+    } catch (err) {
+      // Safe fallback: trigger stale/missing telemetry safe hold rather than assuming clear skies
+      const risk = computeSegmentRisk({
+        aircraft,
+        weather: null,
+        routeDistanceNm: route_distance_nm,
+        flightHeadingDeg: flight_heading_deg,
+        dataAgeMinutes: 999,
+      });
+      return res.json({
+        aircraft,
+        is_simulated: false,
+        storm_label: `Live METAR (${station}) Unavailable`,
+        live_error: err.message,
+        risk,
+      });
+    }
+  } else {
+    weather = STORM_PRESETS[storm_preset] || STORM_PRESETS.medium;
+    stormLabel = weather.label;
+  }
 
   const risk = computeSegmentRisk({
     aircraft,
     weather,
     routeDistanceNm: route_distance_nm,
     flightHeadingDeg: flight_heading_deg,
-    dataAgeMinutes: data_age_minutes,
+    dataAgeMinutes: effectiveAgeMinutes,
   });
 
   res.json({
     aircraft,
     is_simulated: isSimulated,
-    storm_label: weather.label || "Live Baseline",
+    storm_label: stormLabel,
+    live_meta: liveMeta,
     risk,
   });
 });

@@ -87,6 +87,68 @@ export function resolveAircraft(presetKey, customAircraft) {
   };
 }
 
+export const FLORIDA_STATIONS = {
+  KLAL: "Lakeland Linder / SunTrax Hub (KLAL)",
+  KTPA: "Tampa International (KTPA)",
+  KMCO: "Orlando International (KMCO)",
+  KDAB: "Daytona Beach International (KDAB)",
+};
+
+export async function fetchLiveMetar(station = "KLAL") {
+  const cleanStation = String(station || "KLAL").toUpperCase().replace(/[^A-Z0-9]/g, "") || "KLAL";
+  const url = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(cleanStation)}&format=json`;
+
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Florida-AAM-Weather-Guard/1.0 (hackathon-demo)",
+    },
+  });
+
+  if (!res.ok || res.status === 204) {
+    throw new Error(`No live METAR available for ${cleanStation} (HTTP ${res.status})`);
+  }
+
+  const rows = await res.json();
+  const obs = Array.isArray(rows) ? rows[0] : null;
+  if (!obs) {
+    throw new Error(`Empty METAR payload for ${cleanStation}`);
+  }
+
+  // Extract lowest cloud base as ceiling_ft if present
+  const clouds = Array.isArray(obs.clouds) ? obs.clouds : [];
+  const ceilingLayer = clouds.find((c) => ["BKN", "OVC", "VV"].includes(c.cover) && typeof c.base === "number");
+  const ceilingFt = ceilingLayer ? ceilingLayer.base : 10000;
+
+  // Compute age in minutes from obsTime (epoch seconds) or reportTime
+  let ageMinutes = 5;
+  if (typeof obs.obsTime === "number") {
+    ageMinutes = Math.max(0, Math.round((Date.now() - obs.obsTime * 1000) / 60000));
+  } else if (obs.reportTime) {
+    const parsedMs = Date.parse(obs.reportTime);
+    if (!Number.isNaN(parsedMs)) {
+      ageMinutes = Math.max(0, Math.round((Date.now() - parsedMs) / 60000));
+    }
+  }
+
+  // Visibility may come as a number or string like "10+"
+  const rawVis = typeof obs.visib === "string" ? parseFloat(obs.visib) : Number(obs.visib ?? 10);
+
+  return {
+    station: cleanStation,
+    label: `Live METAR (${cleanStation}) — ${obs.rawOb || "Current Observation"}`,
+    rawOb: obs.rawOb || "",
+    dataAgeMinutes: ageMinutes,
+    weather: {
+      wspd: Number(obs.wspd ?? 0),
+      wgst: obs.wgst != null ? Number(obs.wgst) : Number(obs.wspd ?? 0),
+      wdir: Number(obs.wdir ?? 0),
+      visib: Number.isFinite(rawVis) ? rawVis : 10.0,
+      ceiling_ft: ceilingFt,
+      wxString: String(obs.wxString || ""),
+    },
+  };
+}
+
 export function computeSegmentRisk({
   aircraft,
   weather,
