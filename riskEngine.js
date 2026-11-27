@@ -110,15 +110,19 @@ export async function fetchLiveMetar(station = "KLAL") {
 
   const rows = await res.json();
   const obs = Array.isArray(rows) ? rows[0] : null;
+  if (!obs) {
+    throw new Error(`Empty METAR payload for ${cleanStation}`);
+  }
+
   console.log("LIVE METAR OBS:", {
-  station: cleanStation,
-  rawOb: obs.rawOb,
-  obsTime: obs.obsTime,
-  reportTime: obs.reportTime,
-  wspd: obs.wspd,
-  wgst: obs.wgst,
-  wdir: obs.wdir,
-});
+    station: cleanStation,
+    rawOb: obs.rawOb,
+    obsTime: obs.obsTime,
+    reportTime: obs.reportTime,
+    wspd: obs.wspd,
+    wgst: obs.wgst,
+    wdir: obs.wdir,
+  });
   if (!obs) {
     throw new Error(`Empty METAR payload for ${cleanStation}`);
   }

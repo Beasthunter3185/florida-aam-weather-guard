@@ -4,12 +4,68 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Florida AAM Weather Risk Guard</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; }
-    label { display: block; margin-top: 0.75rem; font-weight: 600; }
-    select, input, button { padding: 0.45rem 0.65rem; margin-top: 0.25rem; }
-    button { margin-top: 1rem; margin-right: 0.5rem; cursor: pointer; font-weight: 600; }
-    pre { background: #f4f4f6; padding: 1rem; border-radius: 6px; overflow-x: auto; }
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 920px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.45;
+    }
+    label {
+      display: block;
+      margin-top: 0.75rem;
+      font-weight: 600;
+    }
+    select, input, button {
+      padding: 0.45rem 0.65rem;
+      margin-top: 0.25rem;
+    }
+    button {
+      margin-top: 0.85rem;
+      margin-right: 0.5rem;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.active-pick {
+      outline: 2px solid #1d4ed8;
+      background: #dbeafe;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.75rem 1rem;
+    }
+    .pick-row {
+      margin-top: 0.4rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .coord-readout {
+      font-size: 0.85rem;
+      color: #4b5563;
+      margin-top: 0.25rem;
+    }
+    #map {
+      height: 360px;
+      width: 100%;
+      margin-top: 1rem;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+    }
+    pre {
+      background: #f4f4f6;
+      padding: 1rem;
+      border-radius: 6px;
+      overflow-x: auto;
+    }
   </style>
 </head>
 <body>
@@ -17,45 +73,85 @@
   <p>Deterministic flight-risk evaluator for Advanced Air Mobility corridors.</p>
 
   <form id="assessForm">
-    <label>
-      Aircraft Preset
-      <select id="aircraft_preset">
-        <option value="evtol_joby">Joby S4 (Tilt-Rotor Air Taxi)</option>
-        <option value="evtol_archer">Archer Midnight (eVTOL)</option>
-        <option value="regional_ctol">Regional Electric CTOL (9-Pax)</option>
-        <option value="cargo_drone">Part 135 Autonomous Cargo UAS</option>
-      </select>
-    </label>
+    <div class="grid-2">
+      <label>
+        Aircraft Preset
+        <select id="aircraft_preset">
+          <option value="evtol_joby">Joby S4 (Tilt-Rotor Air Taxi)</option>
+          <option value="evtol_archer">Archer Midnight (eVTOL)</option>
+          <option value="regional_ctol">Regional Electric CTOL (9-Pax)</option>
+          <option value="cargo_drone">Part 135 Autonomous Cargo UAS</option>
+        </select>
+      </label>
 
-    <label>
-      Weather / Storm Scenario
-      <select id="storm_preset">
-        <option value="live">Live Baseline</option>
-        <option value="small">Small: Sea-Breeze Gusts</option>
-        <option value="medium" selected>Medium: I-4 Squall Line</option>
-        <option value="large">Large: Severe Microburst Cell</option>
-      </select>
-    </label>
+      <label>
+        Weather / Storm Scenario
+        <select id="storm_preset">
+          <option value="live">Live Baseline</option>
+          <option value="small">Small: Sea-Breeze Gusts</option>
+          <option value="medium" selected>Medium: I-4 Squall Line</option>
+          <option value="large">Large: Severe Microburst Cell</option>
+        </select>
+      </label>
+    </div>
 
-    <label>
-      Florida Weather Station (for Live METAR)
-      <select id="station">
-        <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
-        <option value="KTPA">Tampa International (KTPA)</option>
-        <option value="KMCO">Orlando International (KMCO)</option>
-        <option value="KDAB">Daytona Beach International (KDAB)</option>
-      </select>
-    </label>
+    <div class="grid-2">
+      <div>
+        <label for="origin_preset">Flying From (Origin)</label>
+        <select id="origin_preset">
+          <option value="KTPA">Tampa International (KTPA)</option>
+          <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
+          <option value="KMCO">Orlando International (KMCO)</option>
+          <option value="KDAB">Daytona Beach International (KDAB)</option>
+          <option value="KCOF">Patrick / Space Coast Corridor (KCOF)</option>
+          <option value="CUSTOM">Custom Map Pin</option>
+        </select>
+        <div class="pick-row">
+          <button type="button" id="pickOriginBtn">Click Map for Origin</button>
+        </div>
+        <div id="originCoords" class="coord-readout"></div>
+      </div>
 
-    <label>
-      Route Distance (NM)
-      <input type="number" id="route_distance_nm" value="35" min="1" max="500" step="1" />
-    </label>
+      <div>
+        <label for="destination_preset">Flying To (Destination)</label>
+        <select id="destination_preset">
+          <option value="KTPA">Tampa International (KTPA)</option>
+          <option value="KLAL">Lakeland Linder / SunTrax Hub (KLAL)</option>
+          <option value="KMCO" selected>Orlando International (KMCO)</option>
+          <option value="KDAB">Daytona Beach International (KDAB)</option>
+          <option value="KCOF">Patrick / Space Coast Corridor (KCOF)</option>
+          <option value="CUSTOM">Custom Map Pin</option>
+        </select>
+        <div class="pick-row">
+          <button type="button" id="pickDestBtn">Click Map for Destination</button>
+        </div>
+        <div id="destCoords" class="coord-readout"></div>
+      </div>
+    </div>
 
-    <label>
-      Flight Heading (deg)
-      <input type="number" id="flight_heading_deg" value="65" min="0" max="359" step="1" />
-    </label>
+    <div id="map" aria-label="Florida AAM corridor map"></div>
+
+    <div class="grid-2">
+      <label>
+        Florida Weather Station (for Live METAR)
+        <select id="station">
+          <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
+          <option value="KTPA">Tampa International (KTPA)</option>
+          <option value="KMCO">Orlando International (KMCO)</option>
+          <option value="KDAB">Daytona Beach International (KDAB)</option>
+        </select>
+      </label>
+
+      <label>
+        Route Distance (NM)
+        <input type="number" id="route_distance_nm" value="35" min="1" max="500" step="0.1" />
+      </label>
+
+      <label>
+        Flight Heading (deg)
+        <input type="number" id="flight_heading_deg" value="65" min="0" max="359" step="1" />
+      </label>
+    </div>
 
     <button type="submit">Evaluate Flight Risk</button>
     <button type="button" id="briefingBtn" disabled>Generate Plain-English Briefing</button>
@@ -67,27 +163,205 @@
   <h2>Plain-English Briefing</h2>
   <pre id="briefingOutput">Run an assessment first, then click "Generate Plain-English Briefing".</pre>
 
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
   <script>
+    const WAYPOINT_PRESETS = {
+      KTPA: { name: "Tampa International (KTPA)", lat: 27.9755, lon: -82.5332 },
+      KLAL: { name: "Lakeland Linder / SunTrax Hub (KLAL)", lat: 27.9889, lon: -82.0186 },
+      KMCO: { name: "Orlando International (KMCO)", lat: 28.4312, lon: -81.3081 },
+      KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581 },
+      KCOF: { name: "Patrick / Space Coast Corridor (KCOF)", lat: 28.2349, lon: -80.6101 },
+    };
+
     const form = document.getElementById("assessForm");
+    const stormSelect = document.getElementById("storm_preset");
+    const stationSelect = document.getElementById("station");
+    const originSelect = document.getElementById("origin_preset");
+    const destSelect = document.getElementById("destination_preset");
+    const pickOriginBtn = document.getElementById("pickOriginBtn");
+    const pickDestBtn = document.getElementById("pickDestBtn");
+    const originCoordsEl = document.getElementById("originCoords");
+    const destCoordsEl = document.getElementById("destCoords");
+    const distanceInput = document.getElementById("route_distance_nm");
+    const headingInput = document.getElementById("flight_heading_deg");
     const output = document.getElementById("output");
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
 
     let lastAssessment = null;
+    let pickMode = null; // "origin" | "destination" | null
+
+    let originPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
+    let destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
+
+    // Initialize Leaflet map centered on Central Florida corridor
+    const map = L.map("map").setView([28.35, -81.55], 8);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors",
+    }).addTo(map);
+
+    const originMarker = L.circleMarker([originPoint.lat, originPoint.lon], {
+      radius: 8,
+      color: "#0f766e",
+      fillColor: "#14b8a6",
+      fillOpacity: 0.9,
+    })
+      .addTo(map)
+      .bindPopup("Origin");
+
+    const destMarker = L.circleMarker([destPoint.lat, destPoint.lon], {
+      radius: 8,
+      color: "#1d4ed8",
+      fillColor: "#3b82f6",
+      fillOpacity: 0.9,
+    })
+      .addTo(map)
+      .bindPopup("Destination");
+
+    const routeLine = L.polyline(
+      [
+        [originPoint.lat, originPoint.lon],
+        [destPoint.lat, destPoint.lon],
+      ],
+      { color: "#111827", weight: 3, dashArray: "6, 6" }
+    ).addTo(map);
+
+    function toRad(deg) {
+      return (deg * Math.PI) / 180;
+    }
+
+    function toDeg(rad) {
+      return (rad * 180) / Math.PI;
+    }
+
+    // Great-circle distance in nautical miles and initial bearing (0-359 deg)
+    function computeLegMetrics(a, b) {
+      const R_NM = 3440.065;
+      const dLat = toRad(b.lat - a.lat);
+      const dLon = toRad(b.lon - a.lon);
+      const lat1 = toRad(a.lat);
+      const lat2 = toRad(b.lat);
+
+      const sinHalfLat = Math.sin(dLat / 2);
+      const sinHalfLon = Math.sin(dLon / 2);
+      const h =
+        sinHalfLat * sinHalfLat +
+        Math.cos(lat1) * Math.cos(lat2) * sinHalfLon * sinHalfLon;
+      const distNm = 2 * R_NM * Math.asin(Math.min(1, Math.sqrt(h)));
+
+      const y = Math.sin(dLon) * Math.cos(lat2);
+      const x =
+        Math.cos(lat1) * Math.sin(lat2) -
+        Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      const bearingDeg = (toDeg(Math.atan2(y, x)) + 360) % 360;
+
+      return {
+        distanceNm: Math.max(1, Math.round(distNm * 10) / 10),
+        headingDeg: Math.round(bearingDeg) % 360,
+      };
+    }
+
+    function setPickMode(nextMode) {
+      pickMode = pickMode === nextMode ? null : nextMode;
+      pickOriginBtn.classList.toggle("active-pick", pickMode === "origin");
+      pickDestBtn.classList.toggle("active-pick", pickMode === "destination");
+      map.getContainer().style.cursor = pickMode ? "crosshair" : "";
+    }
+
+    pickOriginBtn.addEventListener("click", () => setPickMode("origin"));
+    pickDestBtn.addEventListener("click", () => setPickMode("destination"));
+
+    function syncRouteVisualsAndMetrics() {
+      originMarker.setLatLng([originPoint.lat, originPoint.lon]);
+      originMarker.setPopupContent(`Origin: ${originPoint.name}`);
+
+      destMarker.setLatLng([destPoint.lat, destPoint.lon]);
+      destMarker.setPopupContent(`Destination: ${destPoint.name}`);
+
+      routeLine.setLatLngs([
+        [originPoint.lat, originPoint.lon],
+        [destPoint.lat, destPoint.lon],
+      ]);
+
+      originCoordsEl.textContent = `${originPoint.name} (${originPoint.lat.toFixed(4)}, ${originPoint.lon.toFixed(4)})`;
+      destCoordsEl.textContent = `${destPoint.name} (${destPoint.lat.toFixed(4)}, ${destPoint.lon.toFixed(4)})`;
+
+      const { distanceNm, headingDeg } = computeLegMetrics(originPoint, destPoint);
+      distanceInput.value = distanceNm;
+      headingInput.value = headingDeg;
+    }
+
+    originSelect.addEventListener("change", () => {
+      const code = originSelect.value;
+      if (WAYPOINT_PRESETS[code]) {
+        originPoint = { ...WAYPOINT_PRESETS[code], code };
+        syncRouteVisualsAndMetrics();
+      }
+    });
+
+    destSelect.addEventListener("change", () => {
+      const code = destSelect.value;
+      if (WAYPOINT_PRESETS[code]) {
+        destPoint = { ...WAYPOINT_PRESETS[code], code };
+        syncRouteVisualsAndMetrics();
+      }
+    });
+
+    map.on("click", (e) => {
+      if (!pickMode) return;
+      const lat = Number(e.latlng.lat.toFixed(4));
+      const lon = Number(e.latlng.lng.toFixed(4));
+
+      if (pickMode === "origin") {
+        originPoint = {
+          code: "CUSTOM",
+          name: `Custom Origin (${lat}, ${lon})`,
+          lat,
+          lon,
+        };
+        originSelect.value = "CUSTOM";
+      } else if (pickMode === "destination") {
+        destPoint = {
+          code: "CUSTOM",
+          name: `Custom Destination (${lat}, ${lon})`,
+          lat,
+          lon,
+        };
+        destSelect.value = "CUSTOM";
+      }
+
+      syncRouteVisualsAndMetrics();
+      setPickMode(null);
+    });
+
+    function syncStationState() {
+      stationSelect.disabled = stormSelect.value !== "live";
+    }
+
+    stormSelect.addEventListener("change", syncStationState);
+    syncStationState();
+    syncRouteVisualsAndMetrics();
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
 
       const payload = {
         aircraft_preset: document.getElementById("aircraft_preset").value,
-        storm_preset: document.getElementById("storm_preset").value,
-        station: document.getElementById("station").value,
-        route_distance_nm: Number(document.getElementById("route_distance_nm").value),
-        flight_heading_deg: Number(document.getElementById("flight_heading_deg").value),
+        storm_preset: stormSelect.value,
+        station: stationSelect.value,
+        origin: originPoint,
+        destination: destPoint,
+        route_distance_nm: Number(distanceInput.value),
+        flight_heading_deg: Number(headingInput.value),
         data_age_minutes: 5,
       };
 
       output.textContent = "Evaluating flight risk...";
+      briefingBtn.disabled = true;
 
       try {
         const res = await fetch("/api/assess", {
@@ -96,12 +370,16 @@
           body: JSON.stringify(payload),
         });
         const data = await res.json();
-        output.textContent = JSON.stringify(data, null, 2);
+        if (!res.ok) {
+          throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+        }
 
+        output.textContent = JSON.stringify(data, null, 2);
         lastAssessment = data;
         briefingBtn.disabled = false;
         briefingOutput.textContent = "Click 'Generate Plain-English Briefing' to summarize this assessment.";
       } catch (err) {
+        lastAssessment = null;
         output.textContent = `Error: ${err.message}`;
       }
     });
@@ -119,11 +397,16 @@
           body: JSON.stringify({ assessment: lastAssessment }),
         });
         const data = await res.json();
-        briefingOutput.textContent = data.briefing || data.error || "No briefing returned.";
+        if (!res.ok) {
+          throw new Error(data.error || `Briefing failed (HTTP ${res.status})`);
+        }
+
+        const header = data.source ? `\n\n` : "";
+        briefingOutput.textContent = header + (data.briefing || "No briefing returned.");
       } catch (err) {
         briefingOutput.textContent = `Error: ${err.message}`;
       } finally {
-        briefingBtn.disabled = false;
+        if (lastAssessment) briefingBtn.disabled = false;
       }
     });
   </script>

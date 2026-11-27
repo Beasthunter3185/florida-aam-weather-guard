@@ -94,8 +94,13 @@ app.post("/api/assess", async (req, res) => {
   });
 });
 
-const BRIEFING_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+const BRIEFING_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
 
+function toFiniteNumber(value, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
