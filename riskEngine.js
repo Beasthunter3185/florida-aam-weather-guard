@@ -514,10 +514,18 @@ export async function fetchLiveMetars(stations = Object.keys(FLORIDA_STATIONS)) 
   return byStation;
 }
 
-function calcArrivalBatteryPct({ aircraft, distanceNm, headwindKt }) {
+function calcArrivalBatteryPct({
+  aircraft,
+  distanceNm,
+  headwindKt,
+  extraMinutes = 0,
+}) {
   const effectiveGroundspeed = Math.max(aircraft.cruise_speed_kt - headwindKt, 15.0);
+  const extraHours = Math.max(0, safeNum(extraMinutes, 0)) / 60;
+  const extraEquivalentNm = extraHours * effectiveGroundspeed;
   const adjustedDistance =
-    Math.max(0, distanceNm) * (aircraft.cruise_speed_kt / effectiveGroundspeed);
+    (Math.max(0, distanceNm) + extraEquivalentNm) *
+    (aircraft.cruise_speed_kt / effectiveGroundspeed);
   const arrivalBatteryPct =
     Math.round(100.0 * (1.0 - adjustedDistance / aircraft.battery_range_nm) * 10) / 10;
   return { arrivalBatteryPct, effectiveGroundspeed };
@@ -550,6 +558,7 @@ function evaluateCandidatePath({
   defaultHeadwindKt,
   activeEventSnapshots,
   targetLabel,
+  extraMinutes = 0,
   extraMeta = {},
 }) {
   const waypoints = buildSmoothCurvePoints(rawWaypoints, 4);
@@ -609,6 +618,7 @@ function evaluateCandidatePath({
     aircraft,
     distanceNm: safeNum(flownDistanceNm, 0) + legDistanceNm,
     headwindKt: avgHeadwindKt,
+    extraMinutes,
   });
 
   const feasible = arrivalBatteryPct >= aircraft.min_reserve_pct && !intersectsOtherHazard;
@@ -631,6 +641,7 @@ function buildPilotOptions({
   score,
   status,
   actionThreshold = DEFAULT_ACTION_THRESHOLD,
+  stepMinutes = DEFAULT_SIM_STEP_MINUTES,
   aircraft,
   routeDistanceNm,
   flownDistanceNm,
@@ -638,6 +649,8 @@ function buildPilotOptions({
   headwindKt,
   effectiveGroundspeed,
   arrivalBatteryPct,
+  cumulativeExtraMinutes = 0,
+  batteryEstimateAvailable = true,
   intersectingEvent,
   activeZone,
   activeEventSnapshots = [],
@@ -711,7 +724,7 @@ function buildPilotOptions({
         : [aircraftPos, entryWaypoint, pivotWaypoint, exitWaypoint];
 
       const sideLabel = side === "left" ? "Left (Port)" : "Right (Starboard)";
-      const baseEval = evaluateCandidatePath({
+      let baseEval = evaluateCandidatePath({
         id: `skirt_${side}`,
         kind: "skirt",
         title: `Skirt ${sideLabel} Around ${targetLabel}`,
@@ -721,6 +734,7 @@ function buildPilotOptions({
         defaultHeadwindKt: headwindKt,
         activeEventSnapshots,
         targetLabel,
+        extraMinutes: cumulativeExtraMinutes,
       });
 
       let totalLeg = 0;
@@ -738,6 +752,18 @@ function buildPilotOptions({
         1,
         Math.round((extraDistanceNm / Math.max(baseEval.avg_groundspeed_kt, 15)) * 60)
       );
+      baseEval = evaluateCandidatePath({
+        id: `skirt_${side}`,
+        kind: "skirt",
+        title: `Skirt ${sideLabel} Around ${targetLabel}`,
+        rawWaypoints,
+        aircraft,
+        flownDistanceNm,
+        defaultHeadwindKt: headwindKt,
+        activeEventSnapshots,
+        targetLabel,
+        extraMinutes: cumulativeExtraMinutes + extraMinutes,
+      });
 
       options.push({
         ...baseEval,
@@ -773,7 +799,7 @@ function buildPilotOptions({
         const gapWaypoints = destination
           ? [aircraftPos, midGap, destination]
           : [aircraftPos, midGap];
-        const gapEval = evaluateCandidatePath({
+        let gapEval = evaluateCandidatePath({
           id: "thread_gap",
           kind: "skirt",
           title: `Thread Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`,
@@ -783,6 +809,7 @@ function buildPilotOptions({
           defaultHeadwindKt: headwindKt,
           activeEventSnapshots,
           targetLabel: `${bestPair.a.id}/${bestPair.b.id} gap`,
+          extraMinutes: cumulativeExtraMinutes,
         });
 
         let totalLeg = 0;
@@ -800,6 +827,18 @@ function buildPilotOptions({
           1,
           Math.round((extraDistanceNm / Math.max(gapEval.avg_groundspeed_kt, 15)) * 60)
         );
+        gapEval = evaluateCandidatePath({
+          id: "thread_gap",
+          kind: "skirt",
+          title: `Thread Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`,
+          rawWaypoints: gapWaypoints,
+          aircraft,
+          flownDistanceNm,
+          defaultHeadwindKt: headwindKt,
+          activeEventSnapshots,
+          targetLabel: `${bestPair.a.id}/${bestPair.b.id} gap`,
+          extraMinutes: cumulativeExtraMinutes + extraMinutes,
+        });
 
         options.push({
           ...gapEval,
@@ -823,6 +862,7 @@ function buildPilotOptions({
       aircraft,
       distanceNm: safeNum(routeDistanceNm, 35) + skirtExtraNm,
       headwindKt,
+      extraMinutes: cumulativeExtraMinutes + skirtExtraMin,
     });
     const feasible = skirtBattery.arrivalBatteryPct >= aircraft.min_reserve_pct;
     options.push({
@@ -841,6 +881,7 @@ function buildPilotOptions({
   }
 
   // Top 2 nearest alternate Florida stations
+// Top 2 nearest alternate Florida stations
   if (aircraftPos) {
     const rankedAlternates = Object.values(FLORIDA_STATIONS)
       .map((st) => ({
@@ -851,7 +892,7 @@ function buildPilotOptions({
       .slice(0, 2);
 
     for (const alt of rankedAlternates) {
-      const divertEval = evaluateCandidatePath({
+      let divertEval = evaluateCandidatePath({
         id: `divert_${alt.code}`,
         kind: "divert",
         title: `Divert to ${alt.code}`,
@@ -861,6 +902,27 @@ function buildPilotOptions({
         defaultHeadwindKt: headwindKt,
         activeEventSnapshots,
         targetLabel: alt.code,
+        extraMinutes: cumulativeExtraMinutes,
+        extraMeta: {
+          divert_leg_nm: Math.round(alt.distNm * 10) / 10,
+        },
+      });
+
+      const divertMinutes = Math.max(
+        1,
+        Math.round((alt.distNm / Math.max(divertEval.avg_groundspeed_kt, 15)) * 60)
+      );
+      divertEval = evaluateCandidatePath({
+        id: `divert_${alt.code}`,
+        kind: "divert",
+        title: `Divert to ${alt.code}`,
+        rawWaypoints: [aircraftPos, { lat: alt.lat, lon: alt.lon }],
+        aircraft,
+        flownDistanceNm,
+        defaultHeadwindKt: headwindKt,
+        activeEventSnapshots,
+        targetLabel: alt.code,
+        extraMinutes: cumulativeExtraMinutes + divertMinutes,
         extraMeta: {
           divert_leg_nm: Math.round(alt.distNm * 10) / 10,
         },
@@ -873,9 +935,10 @@ function buildPilotOptions({
 
       options.push({
         ...divertEval,
+        extra_minutes: divertMinutes,
         detail: `${alt.name} is ~${
           Math.round(alt.distNm * 10) / 10
-        } NM away; arrival battery est. ${divertEval.resulting_battery_pct}% (${
+        } NM away (+${divertMinutes} min leg); arrival battery est. ${divertEval.resulting_battery_pct}% (${
           divertEval.feasible ? "feasible" : "reserve/storm risk"
         })${altWxNote}.`,
       });
@@ -887,6 +950,31 @@ function buildPilotOptions({
       ? [aircraftPos, { lat: origin.lat, lon: origin.lon }]
       : null;
 
+  const holdExtraMinutes = Math.max(
+    1,
+    safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES)
+  );
+  const airborneHoldBattery =
+    batteryEstimateAvailable
+      ? calcArrivalBatteryPct({
+          aircraft,
+          distanceNm:
+            flownDistanceNm !== null
+              ? Math.max(
+                  0,
+                  Math.min(
+                    safeNum(flownDistanceNm, routeDistanceNm),
+                    safeNum(routeDistanceNm, 35)
+                  )
+                )
+              : safeNum(routeDistanceNm, 35),
+          headwindKt,
+          extraMinutes:
+            cumulativeExtraMinutes +
+            (safeNum(flownDistanceNm, 0) > 0 ? holdExtraMinutes : 0),
+        }).arrivalBatteryPct
+      : arrivalBatteryPct;
+
   options.push({
     id: "hold_or_return",
     kind: "hold",
@@ -895,12 +983,13 @@ function buildPilotOptions({
         ? "Hold Clear / Return to Origin"
         : "Hold on Ground",
     feasible: true,
-    resulting_battery_pct: arrivalBatteryPct,
+    extra_minutes: holdExtraMinutes,
+    resulting_battery_pct: airborneHoldBattery,
     route_waypoints: returnWaypoints,
     detail:
       flownDistanceNm && flownDistanceNm > 0
-        ? "Hold clear of hazard until cell decays/passes, or return to departure airport if reserves tighten."
-        : "Maintain ground hold until corridor risk drops below threshold; human sign-off required.",
+        ? `Hold clear of hazard (+${holdExtraMinutes} min) until cell decays/passes, or return to departure airport if reserves tighten.`
+        : `Maintain ground hold (+${holdExtraMinutes} min) until corridor risk drops below threshold; human sign-off required.`,
   });
 
   // Explicit risky option so pilots/testers can experience "bad" choices
@@ -964,7 +1053,10 @@ export function computeSegmentRisk({
   destination = null,
   liveMetarsByStation = null,
   actionThreshold = DEFAULT_ACTION_THRESHOLD,
+  extraMinutes = 0,
+  stepMinutes = DEFAULT_SIM_STEP_MINUTES,
 }) {
+  const safeStep = Math.max(1, safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES));
   if (
     dataAgeMinutes > 60 ||
     weather?.wspd === undefined ||
@@ -977,6 +1069,7 @@ export function computeSegmentRisk({
       score: 100,
       status,
       actionThreshold,
+      stepMinutes: safeStep,
       aircraft,
       routeDistanceNm,
       flownDistanceNm,
@@ -984,6 +1077,8 @@ export function computeSegmentRisk({
       headwindKt: 0,
       effectiveGroundspeed: aircraft.cruise_speed_kt,
       arrivalBatteryPct: 0,
+      cumulativeExtraMinutes: extraMinutes,
+      batteryEstimateAvailable: false,
       intersectingEvent,
       activeZone,
       activeEventSnapshots,
@@ -1049,6 +1144,7 @@ export function computeSegmentRisk({
     aircraft,
     distanceNm: distanceToEvaluate,
     headwindKt,
+    extraMinutes,
   });
 
   if (arrivalBatteryPct < aircraft.min_reserve_pct) {
@@ -1095,6 +1191,7 @@ export function computeSegmentRisk({
     score,
     status,
     actionThreshold,
+    stepMinutes: safeStep,
     aircraft,
     routeDistanceNm,
     flownDistanceNm,
@@ -1102,10 +1199,12 @@ export function computeSegmentRisk({
     headwindKt,
     effectiveGroundspeed,
     arrivalBatteryPct,
+    cumulativeExtraMinutes: extraMinutes,
     intersectingEvent,
     activeZone,
     activeEventSnapshots,
     aircraftPos,
+    stepMinutes: safeStep,
     origin,
     destination,
     liveMetarsByStation,
@@ -1257,6 +1356,7 @@ export function simulateFlightTimeline({
       destination,
       liveMetarsByStation,
       actionThreshold: safeThreshold,
+      stepMinutes: safeStep,
     });
 
     const stepRecord = {

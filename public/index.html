@@ -534,38 +534,86 @@
     // Interactive trajectory state ("Oregon Trail" branching)
     let activeWaypoints = [];
     let flownTrail = [];
-    let decidedTriggerKeys = new Set();
+    let trailByMinute = new Map();
+    let decidedTriggersByMinute = new Map();
     let pendingPrompt = null;
 
     let effectiveTotalMinutes = 0;
     let extraFlightMinutes = 0;
     let holdMinutesAccum = 0;
 
+    function recordTrailPoint(minute, pt) {
+      if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) return;
+      trailByMinute.set(Number(minute), { lat: pt.lat, lon: pt.lon });
+    }
+
     function computeFlownTrailUpTo(minute, step) {
       const safeStep = Math.max(1, Number(step) || 5);
       const totalMin = Math.max(1, effectiveTotalMinutes || 1);
       const trail = [];
-      for (let m = 0; m <= minute; m += safeStep) {
-        const frac = Math.min(1, Math.max(0, m / totalMin));
-        const pt =
-          activeWaypoints && activeWaypoints.length >= 2
-            ? pointAlongPolyline(activeWaypoints, frac)
-            : originPoint;
-        const prev = trail[trail.length - 1];
-        if (!prev || prev.lat !== pt.lat || prev.lon !== pt.lon) {
-          trail.push(pt);
+
+      const recordedMinutes = Array.from(trailByMinute.keys())
+        .filter((m) => m <= minute)
+        .sort((a, b) => a - b);
+
+      if (recordedMinutes.length > 0) {
+        for (const m of recordedMinutes) {
+          const pt = trailByMinute.get(m);
+          const prev = trail[trail.length - 1];
+          if (!prev || prev.lat !== pt.lat || prev.lon !== pt.lon) {
+            trail.push(pt);
+          }
+        }
+        const lastRecMin = recordedMinutes[recordedMinutes.length - 1];
+        for (let m = lastRecMin + safeStep; m <= minute; m += safeStep) {
+          const frac = Math.min(1, Math.max(0, m / totalMin));
+          const pt =
+            activeWaypoints && activeWaypoints.length >= 2
+              ? pointAlongPolyline(activeWaypoints, frac)
+              : originPoint;
+          recordTrailPoint(m, pt);
+          const prev = trail[trail.length - 1];
+          if (!prev || prev.lat !== pt.lat || prev.lon !== pt.lon) {
+            trail.push(pt);
+          }
+        }
+      } else {
+        for (let m = 0; m <= minute; m += safeStep) {
+          const frac = Math.min(1, Math.max(0, m / totalMin));
+          const pt =
+            activeWaypoints && activeWaypoints.length >= 2
+              ? pointAlongPolyline(activeWaypoints, frac)
+              : originPoint;
+          recordTrailPoint(m, pt);
+          const prev = trail[trail.length - 1];
+          if (!prev || prev.lat !== pt.lat || prev.lon !== pt.lon) {
+            trail.push(pt);
+          }
         }
       }
-      const endFrac = Math.min(1, Math.max(0, minute / totalMin));
-      const endPt =
-        activeWaypoints && activeWaypoints.length >= 2
-          ? pointAlongPolyline(activeWaypoints, endFrac)
-          : originPoint;
-      const last = trail[trail.length - 1];
-      if (!last || last.lat !== endPt.lat || last.lon !== endPt.lon) {
-        trail.push(endPt);
+
+      const currentPt = trailByMinute.get(Number(minute));
+      if (currentPt) {
+        const prev = trail[trail.length - 1];
+        if (!prev || prev.lat !== currentPt.lat || prev.lon !== currentPt.lon) {
+          trail.push(currentPt);
+        }
       }
+
       return trail;
+    }
+
+    function pruneDecisionsAfterMinute(targetMinute) {
+      for (const [key, trigMin] of decidedTriggersByMinute.entries()) {
+        if (trigMin > targetMinute) {
+          decidedTriggersByMinute.delete(key);
+        }
+      }
+      if (pendingPrompt && pendingPrompt.entry?.time_minute > targetMinute) {
+        pendingPrompt = null;
+        decisionPromptPanel.classList.add("hidden");
+        decisionPromptPanel.innerHTML = "";
+      }
     }
 
     function evaluateDynamicStepAtMinute(baseEntry, pos, minute, step) {
@@ -576,6 +624,29 @@
       const midSnaps = weatherEvents.map((ev) =>
         getEventSnapshotAtMinute(ev, midMinute)
       );
+
+      const includeAddedTimeBattery = (entry, score) => {
+        const addedMinutes = Math.max(0, extraFlightMinutes + holdMinutesAccum);
+        const baseBattery = Number(baseEntry.risk?.metrics?.arrival_battery_pct);
+        const extraBurnPct =
+          addedMinutes > 0
+            ? Number(
+                (
+                  addedMinutes *
+                  (0.32 + Math.max(0, Number(score) || 0) * 0.002)
+                ).toFixed(1)
+              )
+            : 0;
+        const adjustedBatteryPct = Number.isFinite(baseBattery)
+          ? Math.max(0, Number((baseBattery - extraBurnPct).toFixed(1)))
+          : null;
+
+        return {
+          ...entry,
+          added_minutes: addedMinutes,
+          adjusted_battery_pct: adjustedBatteryPct,
+        };
+      };
 
       // Find all events intersecting pos at minute or midpoint (handles 1m vs 5m step crossings)
       const hitting = [];
@@ -594,14 +665,14 @@
         // Clear of localized cells: keep baseline/zone unless previously had no localized event
         const wasEventDriven = String(baseEntry.weather_source || "").startsWith("event:");
         if (!wasEventDriven) {
-          return {
+          return includeAddedTimeBattery({
             ...baseEntry,
             aircraft_position: pos,
             intersecting_event_id: null,
             active_event_ids: [],
-          };
+          }, baseEntry.risk?.score);
         }
-        return {
+        return includeAddedTimeBattery({
           ...baseEntry,
           aircraft_position: pos,
           intersecting_event_id: null,
@@ -614,7 +685,7 @@
             action: "Cleared storm cell; nominal corridor conditions along chosen track.",
             triggers: [],
           },
-        };
+        }, 0);
       }
 
       hitting.sort((a, b) => a.distNm - b.distNm);
@@ -639,7 +710,7 @@
         score > 80 ? "NO-GO / HOLD" : score > 60 ? "REROUTE / DIVERT" : "CAUTION";
       const eventIds = hitting.map((h) => h.ev.id);
 
-      return {
+      return includeAddedTimeBattery({
         ...baseEntry,
         aircraft_position: pos,
         intersecting_event_id: primary.ev.id,
@@ -656,7 +727,7 @@
               ? `Overlapping cells (${eventIds.join(" + ")}) encountered along track; re-evaluate skirt, gap, or divert.`
               : baseEntry.risk.action,
         },
-      };
+      }, score);
     }
     let originPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
     let destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
@@ -808,12 +879,14 @@
       timeSlider.max = effectiveTotalMinutes;
       stopPlayback();
       pendingPrompt = null;
-      decidedTriggerKeys.clear();
+      decidedTriggersByMinute.clear();
+      trailByMinute.clear();
       selectedOptionId = null;
       activeWaypoints = [
         { lat: originPoint.lat, lon: originPoint.lon },
         { lat: destPoint.lat, lon: destPoint.lon },
       ];
+      recordTrailPoint(0, { lat: originPoint.lat, lon: originPoint.lon });
       flownTrail = [{ lat: originPoint.lat, lon: originPoint.lon }];
       flownTrailLine.setLatLngs([]);
       routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
@@ -1487,15 +1560,16 @@ function applyPilotDecision(opt, currentPos) {
 
       const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
       const baseTotalMin = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
+      const deltaMin = Math.max(0, Number(opt.extra_minutes) || (opt.kind === "hold" ? step : 0));
 
       if (opt.kind === "hold") {
-        holdMinutesAccum += step;
+        holdMinutesAccum += deltaMin;
         activeWaypoints = [
           { lat: currentPos.lat, lon: currentPos.lon },
           { lat: destPoint.lat, lon: destPoint.lon },
         ];
       } else {
-        extraFlightMinutes += Math.max(0, Number(opt.extra_minutes) || 0);
+        extraFlightMinutes += deltaMin;
         if (Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2) {
           activeWaypoints = opt.route_waypoints.map((p) => ({ lat: p.lat, lon: p.lon }));
           const lastWp = activeWaypoints[activeWaypoints.length - 1];
@@ -1518,6 +1592,11 @@ function applyPilotDecision(opt, currentPos) {
       );
       timeSlider.max = effectiveTotalMinutes;
 
+      for (const minute of trailByMinute.keys()) {
+        if (minute > currentSimMinute) {
+          trailByMinute.delete(minute);
+        }
+      }
       routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
       pendingPrompt = null;
       decisionPromptPanel.classList.add("hidden");
@@ -1531,18 +1610,20 @@ function applyPilotDecision(opt, currentPos) {
       const eventKey =
         Array.isArray(entry.active_event_ids) && entry.active_event_ids.length > 0
           ? [...entry.active_event_ids].sort().join("+")
-          : entry.intersecting_event_id || entry.active_zone_code || entry.risk.status;
+          : entry.intersecting_event_id ||
+            entry.active_zone_code ||
+            `STEP_${entry.time_minute}_${entry.risk.status}`;
       const statusBand =
         entry.risk.score > 80 ? "NOGO" : entry.risk.score > 60 ? "REROUTE" : "CAUTION";
       const triggerKey = `${eventKey}:${statusBand}`;
 
       if (
         entry.risk.score >= threshold &&
-        !decidedTriggerKeys.has(triggerKey) &&
+        !decidedTriggersByMinute.has(triggerKey) &&
         Array.isArray(entry.risk.pilot_options) &&
         entry.risk.pilot_options.length > 0
       ) {
-        decidedTriggerKeys.add(triggerKey);
+        decidedTriggersByMinute.set(triggerKey, entry.time_minute);
         if (fromPlayback && pauseOnDecisionCheck.checked) {
           stopPlayback();
         }
@@ -1579,10 +1660,10 @@ function applyPilotDecision(opt, currentPos) {
             const optId = btn.getAttribute("data-commit-opt");
             const chosen = entry.risk.pilot_options.find((o) => o.id === optId);
             if (chosen?.kind === "hold") {
-              decidedTriggerKeys.delete(triggerKey);
+              decidedTriggersByMinute.delete(triggerKey);
             }
             applyPilotDecision(chosen, aircraftPos);
-            if (pauseOnDecisionCheck.checked) {
+            if (pauseOnDecisionCheck.checked && !pendingPrompt) {
               isPlaying = true;
               playSimBtn.textContent = "Pause";
               scheduleNextPlayStep();
@@ -1613,6 +1694,8 @@ function applyPilotDecision(opt, currentPos) {
             ? pointAlongPolyline(activeWaypoints, frac)
             : entry.aircraft_position || originPoint;
 
+        pruneDecisionsAfterMinute(clampedMinute);
+        recordTrailPoint(clampedMinute, pos);
         const evalEntry = evaluateDynamicStepAtMinute(
           { ...entry, time_minute: clampedMinute },
           pos,
@@ -1637,12 +1720,22 @@ function applyPilotDecision(opt, currentPos) {
         renderReroutePolylines(options, optimalId, selectedOptionId);
 
         const paceMs = stepDelayMsForScore(evalEntry.risk.score);
+        const addedMin = Math.max(0, extraFlightMinutes + holdMinutesAccum);
+        const addedText =
+          addedMin > 0 ? ` · Added Time: <strong>+${addedMin}m</strong>` : "";
+        const batText =
+          evalEntry.adjusted_battery_pct !== null &&
+          evalEntry.adjusted_battery_pct !== undefined
+            ? ` · Est. Bat: <strong>${evalEntry.adjusted_battery_pct}%</strong>`
+            : "";
         timeReadout.textContent = `T+${clampedMinute}m / ${totalMin}m`;
         stepSummary.innerHTML =
           `<strong>T+${clampedMinute}m</strong> · Flown: <strong>${evalEntry.flown_nm} NM</strong> · ` +
           `Status: <strong>${evalEntry.risk.status}</strong> (Score: <strong>${evalEntry.risk.score}/100</strong> · Threshold: ${sim.action_threshold} · Pace: ${(
             paceMs / 1000
           ).toFixed(2)}s/step)` +
+          addedText +
+          batText +
           (evalEntry.active_zone_code
             ? ` · Zone: <strong>${evalEntry.active_zone_code}</strong>`
             : "") +
@@ -1717,7 +1810,11 @@ function applyPilotDecision(opt, currentPos) {
 
     timeSlider.addEventListener("input", () => {
       stopPlayback();
-      currentSimMinute = Number(timeSlider.value);
+      const nextMin = Number(timeSlider.value);
+      if (nextMin < currentSimMinute) {
+        pruneDecisionsAfterMinute(nextMin);
+      }
+      currentSimMinute = nextMin;
       updateAircraftMarkerAtTime(currentSimMinute, false);
     });
 
@@ -1729,6 +1826,7 @@ function applyPilotDecision(opt, currentPos) {
         currentSimMinute - step
       );
       timeSlider.value = currentSimMinute;
+      pruneDecisionsAfterMinute(currentSimMinute);
       updateAircraftMarkerAtTime(currentSimMinute, false);
     });
 
