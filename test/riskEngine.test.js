@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AIRCRAFT_PRESETS,
+  CLEAR_BASELINE_WEATHER,
+  DEFAULT_ACTION_THRESHOLD,
   DEFAULT_SIM_STEP_MINUTES,
   FLORIDA_STATIONS,
   computeSegmentRisk,
@@ -23,6 +25,18 @@ const severeWeather = {
   ceiling_ft: 10000,
   wxString: "",
 };
+
+function distanceNmBetween(a, b) {
+  const toRadians = (degrees) => (degrees * Math.PI) / 180;
+  const lat1 = toRadians(a.lat);
+  const lat2 = toRadians(b.lat);
+  const deltaLat = lat2 - lat1;
+  const deltaLon = toRadians(b.lon - a.lon);
+  const haversine =
+    Math.sin(deltaLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+  return 3440.065 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+}
 
 function computeRisk({
   rangeNm = 130,
@@ -198,6 +212,264 @@ test("inside-cell assessment offers a relative exit and an overlapping low-inten
   assert.equal(corridor.forecast_lookahead_minutes, 10);
   assert.ok(corridor.forecast_hazard_index > 0);
   assert.ok(corridor.forecast_hazard_index <= 100);
+
+  const skirt = risk.pilot_options.find((option) => option.id === "skirt_left");
+  const routeDistanceNm = skirt.route_waypoints.reduce(
+    (total, point, index, points) =>
+      index === 0
+        ? total
+        : total + distanceNmBetween(points[index - 1], point),
+    0
+  );
+  const expectedGroundspeed = skirt.avg_groundspeed_kt;
+  const expectedBatteryPct = Math.round(
+    100 *
+      (1 -
+        ((20 + routeDistanceNm) *
+          (AIRCRAFT_PRESETS.regional_ctol.cruise_speed_kt /
+            expectedGroundspeed)) /
+          AIRCRAFT_PRESETS.regional_ctol.battery_range_nm) *
+      10
+  ) / 10;
+  assert.ok(Math.abs(skirt.resulting_battery_pct - expectedBatteryPct) <= 0.2);
+});
+
+test("entering a cell prompts below the risk threshold and offers dense edge skirts", () => {
+  const event = {
+    id: "WX-ENTRY",
+    active: true,
+    position: { lat: 27.77, lon: -80.72 },
+    radiusNm: 10,
+    strengthProfile: "uniform",
+    windKt: 10,
+    gustKt: 15,
+    headingDeg: 90,
+    speedKt: 0,
+    remainingMinutes: 30,
+    minutesUntilStart: 0,
+    lifeDecayRatio: 1,
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: distanceNmBetween(aircraftPos, destination),
+    flownDistanceNm: 0,
+    flightHeadingDeg: 45,
+    dataAgeMinutes: 5,
+    aircraftPos,
+    origin,
+    destination,
+    intersectingEvent: event,
+    activeEventSnapshots: [event],
+  });
+  const skirts = risk.pilot_options.filter((option) => option.kind === "skirt");
+
+  assert.ok(risk.score < DEFAULT_ACTION_THRESHOLD);
+  assert.equal(risk.event_entry_prompt, true);
+  assert.deepEqual(risk.event_entry_event_ids, [event.id]);
+  assert.equal(skirts.length, 2);
+  assert.ok(skirts.some((option) => option.feasible));
+  assert.ok(skirts.every((option) => option.route_waypoints.length >= 30));
+  assert.ok(
+    skirts.every(
+      (option) =>
+        option.escape_event_id === event.id &&
+        option.escape_leg_segment_count === 4 &&
+        option.route_waypoints[0].lat === aircraftPos.lat &&
+        option.route_waypoints.at(-1).lat === destination.lat
+    )
+  );
+});
+
+test("a skirt clears its target cell while leaving later cells for a new prompt", () => {
+  const destinationPoint = { lat: 28, lon: -80.4 };
+  const targetEvent = {
+    id: "WX-TARGET",
+    active: true,
+    position: { lat: 27.77, lon: -80.72 },
+    radiusNm: 10,
+    strengthProfile: "uniform",
+    windKt: 10,
+    gustKt: 15,
+    headingDeg: 90,
+    speedKt: 0,
+    remainingMinutes: 30,
+    minutesUntilStart: 0,
+    lifeDecayRatio: 1,
+  };
+  const laterEvent = {
+    ...targetEvent,
+    id: "WX-LATER",
+    position: destinationPoint,
+    radiusNm: 6,
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: 40,
+    flownDistanceNm: 0,
+    flightHeadingDeg: 45,
+    dataAgeMinutes: 5,
+    aircraftPos,
+    origin,
+    destination: destinationPoint,
+    intersectingEvent: targetEvent,
+    activeEventSnapshots: [targetEvent, laterEvent],
+  });
+  const skirts = risk.pilot_options.filter(
+    (option) => option.id === "skirt_left" || option.id === "skirt_right"
+  );
+
+  assert.equal(risk.event_entry_event_ids.includes(laterEvent.id), false);
+  assert.ok(skirts.some((option) => option.feasible));
+  assert.ok(
+    skirts.every(
+      (option) =>
+        option.hazard_check_segment_count < option.route_waypoints.length - 1
+    )
+  );
+  assert.ok(
+    skirts.every(
+      (option) =>
+        option.route_waypoints.at(-1).lat === destinationPoint.lat &&
+        option.route_waypoints.at(-1).lon === destinationPoint.lon
+    )
+  );
+});
+
+test("a feasible skirt can prompt before the planned route reaches a storm", () => {
+  const event = {
+    id: "WX-AHEAD",
+    active: true,
+    position: { lat: 27.9, lon: -80.56 },
+    radiusNm: 5,
+    strengthProfile: "uniform",
+    windKt: 20,
+    gustKt: 32,
+    headingDeg: 270,
+    speedKt: 3,
+    remainingMinutes: 30,
+    minutesUntilStart: 0,
+    lifeDecayRatio: 1,
+  };
+  const riskInput = {
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: distanceNmBetween(aircraftPos, destination),
+    flownDistanceNm: 0,
+    flightHeadingDeg: 45,
+    dataAgeMinutes: 1,
+    aircraftPos,
+    origin,
+    destination,
+    activeEventSnapshots: [event],
+  };
+  const risk = computeSegmentRisk(riskInput);
+  const proactiveSkirts = risk.pilot_options.filter(
+    (option) => option.proactive_skirt_candidate
+  );
+
+  assert.equal(risk.status, "GO");
+  assert.equal(risk.preemptive_skirt_available, true);
+  assert.ok(risk.forecast_first_exposure_minute > 0);
+  assert.ok(risk.forecast_first_exposure_minute <= 10);
+  assert.ok(proactiveSkirts.length > 0);
+  assert.ok(proactiveSkirts.every((option) => option.feasible));
+  assert.ok(
+    proactiveSkirts.some(
+      (option) =>
+        option.forecast_peak_hazard_index <=
+        risk.forecast_peak_hazard_index - 20
+    )
+  );
+  assert.ok(
+    risk.pilot_options.some(
+      (option) =>
+        option.id === "continue_current_route" &&
+        option.kind === "forecast_continue" &&
+        option.feasible === false &&
+        option.allow_override === true
+    )
+  );
+});
+
+test("three overlapping weather presets are all included in entry and skirt checks", () => {
+  const events = [
+    {
+      id: "WX-SMALL",
+      presetKey: "small",
+      shape: "cylinder",
+      strengthProfile: "uniform",
+      lat: 27.99,
+      lon: -82.50,
+      headingDeg: 65,
+      speedKt: 4,
+      startMinute: 0,
+      durationMinutes: 30,
+      startRadiusNm: 8,
+      endRadiusNm: 8,
+    },
+    {
+      id: "WX-MEDIUM",
+      presetKey: "medium",
+      shape: "cylinder",
+      strengthProfile: "epicenter",
+      radialDecayPerNm: 0.09,
+      lat: 27.95,
+      lon: -82.44,
+      headingDeg: 110,
+      speedKt: 8,
+      startMinute: 0,
+      durationMinutes: 35,
+      startRadiusNm: 8.5,
+      endRadiusNm: 8.5,
+    },
+    {
+      id: "WX-LARGE",
+      presetKey: "large",
+      shape: "cone",
+      strengthProfile: "epicenter",
+      radialDecayPerNm: 0.07,
+      lat: 28.01,
+      lon: -82.57,
+      headingDeg: 290,
+      speedKt: 10,
+      startMinute: 0,
+      durationMinutes: 40,
+      startRadiusNm: 9,
+      endRadiusNm: 13,
+    },
+  ].map((event) =>
+    evaluateWeatherEventAtTime(normalizeWeatherEvent(event), 0)
+  );
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: 70,
+    flownDistanceNm: 0,
+    flightHeadingDeg: 65,
+    dataAgeMinutes: 5,
+    aircraftPos: { lat: 27.9755, lon: -82.5332 },
+    origin: { lat: 27.9755, lon: -82.5332 },
+    destination: { lat: 28.4312, lon: -81.3081 },
+    intersectingEvent: events[0],
+    activeEventSnapshots: events,
+  });
+  const skirts = risk.pilot_options.filter((option) => option.kind === "skirt");
+
+  assert.equal(risk.event_entry_prompt, true);
+  assert.deepEqual(
+    risk.event_entry_event_ids,
+    ["WX-LARGE", "WX-MEDIUM", "WX-SMALL"]
+  );
+  assert.ok(skirts.length >= 2);
+  assert.ok(skirts.every((option) => option.route_waypoints.length >= 30));
+  assert.ok(
+    skirts.every(
+      (option) =>
+        option.feasible === false || option.intersects_other_hazard === false
+    )
+  );
 });
 
 test("relative exit is feasible when a moving cell is receding from the route", () => {
