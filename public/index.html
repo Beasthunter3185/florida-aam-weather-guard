@@ -588,6 +588,7 @@
     let liveMetarsByStation = null;
     let pickMode = null;
     let currentSimMinute = 0;
+    let flightHasStarted = false;
     let isPlaying = false;
     let playTimerId = null;
     let selectedOptionId = null;
@@ -1380,6 +1381,8 @@
     let eventCounter = 1;
 
     const map = L.map("map").setView([27.95, -81.45], 7);
+    map.createPane("aircraftPane");
+    map.getPane("aircraftPane").style.zIndex = "650";
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
       attribution: "&copy; OpenStreetMap contributors",
@@ -1453,11 +1456,22 @@
       fillColor: "#22c55e",
       fillOpacity: 1,
       weight: 2,
+      pane: "aircraftPane",
     })
       .addTo(map)
       .bindTooltip("Aircraft (T+0m)", { direction: "top" });
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
+
+    function setEndpointMarkersVisible(visible) {
+      for (const marker of [originMarker, destMarker]) {
+        if (visible && !map.hasLayer(marker)) {
+          marker.addTo(map);
+        } else if (!visible && map.hasLayer(marker)) {
+          map.removeLayer(marker);
+        }
+      }
+    }
 
     function syncProfileDefaults() {
       if (evProfileSelect.value === "epicenter") {
@@ -1518,6 +1532,8 @@
     }
 
     function resetBranchedFlightState() {
+      flightHasStarted = false;
+      setEndpointMarkersVisible(true);
       extraFlightMinutes = 0;
       airborneHoldMinutesAccum = 0;
       holdReassessmentMinute = null;
@@ -1610,6 +1626,8 @@
           timeSlider.value = 0;
           updateAircraftMarkerAtTime(0, false);
         }
+        flightHasStarted = true;
+        setEndpointMarkersVisible(false);
         isPlaying = true;
         playSimBtn.textContent = "Pause";
         scheduleNextPlayStep();
@@ -2546,6 +2564,10 @@
 
         // Clamp or map step to nearest timeline entry for baseline lookup, while advancing clock cleanly
         const clampedMinute = Math.min(minute, totalMin);
+        if (clampedMinute > 0) {
+          flightHasStarted = true;
+        }
+        setEndpointMarkersVisible(!flightHasStarted);
         const lookupMinute = Math.min(clampedMinute, baseTotalMin);
         const entry = sim.timeline.reduce(
           (closest, candidate) =>
