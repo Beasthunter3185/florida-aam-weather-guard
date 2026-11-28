@@ -213,6 +213,16 @@
       margin-top: 0.6rem;
       font-size: 0.92rem;
     }
+    .result-summary {
+      padding: 0.8rem 0.95rem;
+      margin-top: 0.5rem;
+      color: #17324d;
+      background: #eef6fd;
+      border: 1px solid #c6d9eb;
+      border-left: 4px solid #2585c2;
+      border-radius: 8px;
+      white-space: pre-line;
+    }
     .option-card {
       display: grid;
       grid-template-columns: minmax(0, 1fr) max-content;
@@ -596,8 +606,10 @@
     <button type="button" id="briefingBtn" disabled>Generate Plain-English Briefing</button>
   </form>
 
-  <h2>Result (Worst-Case &amp; Full Simulation Payload)</h2>
-  <pre id="output">Submit the form to run an assessment.</pre>
+  <h2>Assessment Summary</h2>
+  <div id="output" class="result-summary" role="status" aria-live="polite">
+    Submit the form to run an assessment.
+  </div>
 
   <h2>Plain-English Briefing</h2>
   <pre id="briefingOutput">Run an assessment first, then click "Generate Plain-English Briefing".</pre>
@@ -3833,8 +3845,22 @@
           throw new Error(data.error || `Request failed (HTTP ${res.status})`);
         }
 
-        output.textContent = JSON.stringify(data, null, 2);
         lastAssessment = data;
+        const timelineCount = Array.isArray(data.simulation?.timeline)
+          ? data.simulation.timeline.length
+          : 0;
+        const riskSummary = data.risk
+          ? `Worst-case risk: ${data.risk.score}/100 (${data.risk.status}).`
+          : "Risk summary unavailable.";
+        output.textContent = [
+          data.storm_label || "Assessment complete",
+          riskSummary,
+          timelineCount
+            ? `Interactive timeline ready with ${timelineCount} time points below.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
         briefingBtn.disabled = false;
         briefingOutput.textContent =
           "Click 'Generate Plain-English Briefing' to summarize this assessment.";

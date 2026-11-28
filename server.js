@@ -268,10 +268,6 @@ app.post("/api/briefing", async (req, res) => {
     return res.json({
       briefing: fallbackBriefing,
       source: "deterministic-fallback",
-      debug: {
-        key_present: false,
-        reason: "GEMINI_API_KEY is not set in the server environment.",
-      },
     });
   }
 
@@ -281,8 +277,6 @@ app.post("/api/briefing", async (req, res) => {
     "Do NOT recalculate or alter any numbers or risk statuses; explain the risk, compare the optimal reroute/skirt or diversion choice given extra distance/time/battery reserve, and remind the pilot that human approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
-
-  const attempts = [];
 
   for (const model of BRIEFING_MODELS) {
     for (let retry = 0; retry < 2; retry++) {
@@ -296,35 +290,22 @@ app.post("/api/briefing", async (req, res) => {
           return res.json({
             briefing: response.text.trim(),
             source: model,
-            debug: {
-              key_present: true,
-              key_length: apiKey.length,
-              attempts,
-            },
           });
         }
-
-        attempts.push({ model, retry, error: "Empty response text" });
       } catch (err) {
         const errorMsg = err?.message || String(err);
-        attempts.push({ model, retry, error: errorMsg });
-        console.warn(`[briefing] model=${model} retry=${retry} error=${errorMsg}`);
 
         if (
           errorMsg.includes("API_KEY_INVALID") ||
           errorMsg.includes("401") ||
           errorMsg.includes("403")
         ) {
+          console.warn(
+            "[briefing] Gemini authentication or permission failure; serving deterministic fallback."
+          );
           return res.json({
             briefing: fallbackBriefing,
             source: "deterministic-fallback",
-            debug: {
-              key_present: true,
-              key_length: apiKey.length,
-              auth_or_permission_error: true,
-              error: errorMsg,
-              attempts,
-            },
           });
         }
 
@@ -333,6 +314,9 @@ app.post("/api/briefing", async (req, res) => {
           await sleep(jitterMs);
           continue;
         }
+        console.warn(
+          `[briefing] Gemini request failed for ${model}; serving deterministic fallback.`
+        );
         break;
       }
     }
@@ -341,12 +325,6 @@ app.post("/api/briefing", async (req, res) => {
   return res.json({
     briefing: fallbackBriefing,
     source: "deterministic-fallback",
-    debug: {
-      key_present: true,
-      key_length: apiKey.length,
-      reason: "Models busy or unavailable; served deterministic fallback.",
-      attempts,
-    },
   });
 });
 
