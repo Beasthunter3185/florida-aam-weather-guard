@@ -1,4 +1,4 @@
-export const DEFAULT_SIM_STEP_MINUTES = 5;
+export const DEFAULT_SIM_STEP_MINUTES = 1;
 export const DEFAULT_ACTION_THRESHOLD = 50;
 
 export const CLEAR_BASELINE_WEATHER = {
@@ -198,6 +198,20 @@ function safeNum(val, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+export function estimateAircraftResilience(aircraft) {
+  const normalizedMeasures = [
+    Math.min(1, Math.max(0, safeNum(aircraft?.max_gust_kt, 0)) / 40),
+    Math.min(1, Math.max(0, safeNum(aircraft?.max_crosswind_kt, 0)) / 25),
+    Math.min(1, Math.max(0, safeNum(aircraft?.battery_range_nm, 0)) / 500),
+    aircraft?.ifr_certified ? 1 : 0,
+  ];
+  return Math.round(
+    (normalizedMeasures.reduce((total, measure) => total + measure, 0) /
+      normalizedMeasures.length) *
+      100
+  );
+}
+
 function toRad(deg) {
   return (deg * Math.PI) / 180;
 }
@@ -379,6 +393,7 @@ export function evaluateWeatherEventAtTime(event, elapsedMinutes) {
 
   return {
     id: event.id,
+    minutesUntilStart: Math.max(0, event.startMinute - elapsedMinutes),
     presetKey: event.presetKey,
     shape: event.shape,
     strengthProfile: event.strengthProfile,
@@ -699,6 +714,102 @@ function buildSmoothCurvePoints(points, samplesPerLeg = 4) {
   return sampled;
 }
 
+function pointAlongRouteAtDistance(points, targetDistanceNm) {
+  let distanceCoveredNm = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = points[i];
+    const end = points[i + 1];
+    const segmentDistanceNm = distanceNmBetween(start, end);
+    if (distanceCoveredNm + segmentDistanceNm >= targetDistanceNm) {
+      const fraction =
+        segmentDistanceNm > 0
+          ? (targetDistanceNm - distanceCoveredNm) / segmentDistanceNm
+          : 0;
+      return {
+        lat: start.lat + (end.lat - start.lat) * fraction,
+        lon: start.lon + (end.lon - start.lon) * fraction,
+      };
+    }
+    distanceCoveredNm += segmentDistanceNm;
+  }
+  return points[points.length - 1];
+}
+
+function evaluateShortHorizonExposure({
+  waypoints,
+  aircraft,
+  headwindKt,
+  activeEventSnapshots,
+  routeDistanceNm,
+}) {
+  const groundSpeedKt = Math.max(aircraft.cruise_speed_kt - headwindKt, 15);
+  const sampleMinutes = [];
+  let exposureTotal = 0;
+
+  for (let minute = 1; minute <= 10; minute += 1) {
+    const distanceAlongRouteNm = (groundSpeedKt * minute) / 60;
+    if (distanceAlongRouteNm > routeDistanceNm) break;
+
+    const aircraftPosition = pointAlongRouteAtDistance(
+      waypoints,
+      distanceAlongRouteNm
+    );
+    let minuteExposure = 0;
+
+    for (const event of activeEventSnapshots) {
+      if (event.expired) continue;
+      const minutesUntilStart = event.active
+        ? 0
+        : safeNum(event.minutesUntilStart, Infinity);
+      const eventElapsedMinutes = Math.max(0, minute - minutesUntilStart);
+      if (
+        minutesUntilStart > minute ||
+        eventElapsedMinutes > event.remainingMinutes
+      ) {
+        continue;
+      }
+
+      const projectedEvent = {
+        ...event,
+        position: destinationPoint(
+          event.position,
+          event.headingDeg,
+          (event.speedKt * eventElapsedMinutes) / 60
+        ),
+      };
+      const sampled = sampleEventWeatherAtPoint(
+        projectedEvent,
+        aircraftPosition
+      );
+      const radiusNm = Math.max(0, safeNum(event.radiusNm, 0));
+      const distanceNm = sampled.distNm;
+      const proximityFactor =
+        distanceNm <= radiusNm
+          ? 0.5 + 0.5 * (1 - distanceNm / Math.max(radiusNm, 1))
+          : distanceNm < radiusNm + 2
+          ? 0.5 * ((radiusNm + 2 - distanceNm) / 2)
+          : 0;
+      const intensityFactor =
+        event.strengthProfile === "epicenter" ? sampled.radialFactor : 1;
+      minuteExposure = Math.max(
+        minuteExposure,
+        proximityFactor * intensityFactor
+      );
+    }
+
+    sampleMinutes.push(minute);
+    exposureTotal += minuteExposure;
+  }
+
+  return {
+    forecast_lookahead_minutes:
+      sampleMinutes[sampleMinutes.length - 1] || 0,
+    forecast_hazard_index: sampleMinutes.length
+      ? Math.round((exposureTotal / sampleMinutes.length) * 100)
+      : 0,
+  };
+}
+
 function evaluateCandidatePath({
   id,
   kind,
@@ -806,6 +917,13 @@ function evaluateCandidatePath({
   });
 
   const feasible = arrivalBatteryPct >= aircraft.min_reserve_pct && !intersectsOtherHazard;
+  const shortHorizonExposure = evaluateShortHorizonExposure({
+    waypoints,
+    aircraft,
+    headwindKt: avgHeadwindKt,
+    activeEventSnapshots,
+    routeDistanceNm: legDistanceNm,
+  });
 
   return {
     id,
@@ -817,6 +935,7 @@ function evaluateCandidatePath({
     avg_relative_speed_kt: avgRelSpeedKt,
     resulting_battery_pct: arrivalBatteryPct,
     route_waypoints: waypoints,
+    ...shortHorizonExposure,
     ...extraMeta,
   };
 }
@@ -1105,8 +1224,8 @@ function buildPilotOptions({
           : null;
         const baseCorridorTitle =
           bestPair.gapNm >= 4
-            ? `Thread Clear Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`
-            : `Thread Lower-Intensity Corridor Between ${bestPair.a.id} & ${bestPair.b.id}`;
+            ? `Thread Through Clear Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`
+            : `Thread Through Lower-Intensity Corridor Between ${bestPair.a.id} & ${bestPair.b.id}`;
         const routeVariants = [];
         if (bestPair.gapNm >= 4 || !destination) {
           routeVariants.push({
@@ -1220,6 +1339,7 @@ function buildPilotOptions({
             Number(b.feasible) - Number(a.feasible) ||
             Number(a.intersects_other_hazard) -
               Number(b.intersects_other_hazard) ||
+            a.forecast_hazard_index - b.forecast_hazard_index ||
             a.extraDistanceNm - b.extraDistanceNm
         );
         const gapEval = candidateGapOptions[0];
@@ -1441,7 +1561,11 @@ function buildPilotOptions({
   let optimal = null;
   const safeSkirts = options
     .filter((o) => o.kind === "skirt" && o.feasible)
-    .sort((a, b) => b.resulting_battery_pct - a.resulting_battery_pct);
+    .sort(
+      (a, b) =>
+        a.forecast_hazard_index - b.forecast_hazard_index ||
+        b.resulting_battery_pct - a.resulting_battery_pct
+    );
   const safeDiverts = options
     .filter((o) => o.kind === "divert" && o.feasible)
     .sort((a, b) => (a.divert_leg_nm ?? 999) - (b.divert_leg_nm ?? 999));

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AIRCRAFT_PRESETS,
+  DEFAULT_SIM_STEP_MINUTES,
   computeSegmentRisk,
+  estimateAircraftResilience,
   evaluateWeatherEventAtTime,
   normalizeWeatherEvent,
   resolveAircraft,
@@ -25,7 +27,7 @@ function computeRisk({
   rangeNm = 130,
   routeDistanceNm = 60,
   flownDistanceNm = 25,
-  stepMinutes = 5,
+  stepMinutes = DEFAULT_SIM_STEP_MINUTES,
   currentPosition = aircraftPos,
   flightOrigin = origin,
   flightDestination = destination,
@@ -116,7 +118,7 @@ test("ground hold remains separate and does not add airborne hold burn", () => {
   );
 
   assert.ok(groundHold);
-  assert.equal(groundHold.extra_minutes, 5);
+  assert.equal(groundHold.extra_minutes, DEFAULT_SIM_STEP_MINUTES);
   assert.equal(groundHold.feasible, true);
   assert.equal(
     groundHold.resulting_battery_pct,
@@ -190,8 +192,11 @@ test("inside-cell assessment offers a relative exit and an overlapping low-inten
   assert.ok(escape.escape_exit_minutes > 0);
   assert.equal(escape.escape_event_id, eventA.id);
   assert.ok(corridor);
-  assert.match(corridor.title, /Lower-Intensity Corridor/);
+  assert.match(corridor.title, /Thread Through Lower-Intensity Corridor/);
   assert.ok(corridor.feasible);
+  assert.equal(corridor.forecast_lookahead_minutes, 10);
+  assert.ok(corridor.forecast_hazard_index > 0);
+  assert.ok(corridor.forecast_hazard_index <= 100);
 });
 
 test("relative exit is feasible when a moving cell is receding from the route", () => {
@@ -250,4 +255,19 @@ test("custom aircraft profiles are normalized and trainer presets remain availab
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_c152.ifr_certified, false);
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_pa28.cruise_speed_kt, 125);
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_da40.cruise_speed_kt, 145);
+});
+
+test("default step is one minute and resilience estimates use normalized model limits", () => {
+  assert.equal(DEFAULT_SIM_STEP_MINUTES, 1);
+  assert.equal(estimateAircraftResilience(AIRCRAFT_PRESETS.regional_ctol), 89);
+  assert.equal(estimateAircraftResilience(AIRCRAFT_PRESETS.ga_trainer_c152), 41);
+  assert.equal(
+    estimateAircraftResilience({
+      max_gust_kt: 80,
+      max_crosswind_kt: 50,
+      battery_range_nm: 1000,
+      ifr_certified: true,
+    }),
+    100
+  );
 });

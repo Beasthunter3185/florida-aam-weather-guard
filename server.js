@@ -10,6 +10,7 @@ import {
   DEFAULT_SIM_STEP_MINUTES,
   DEFAULT_ACTION_THRESHOLD,
   resolveAircraft,
+  estimateAircraftResilience,
   computeSegmentRisk,
   simulateFlightTimeline,
   fetchLiveMetar,
@@ -49,6 +50,12 @@ app.get("/api/health", (req, res) => {
     status: "online",
     service: "Florida AAM Weather Risk Guard (Node.js + HTML)",
     available_aircraft: Object.keys(AIRCRAFT_PRESETS),
+    aircraft_resilience: Object.fromEntries(
+      Object.entries(AIRCRAFT_PRESETS).map(([key, aircraft]) => [
+        key,
+        estimateAircraftResilience(aircraft),
+      ])
+    ),
     available_storms: Object.keys(STORM_PRESETS),
     stations: FLORIDA_STATIONS,
   });
