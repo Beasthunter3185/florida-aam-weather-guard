@@ -13,11 +13,27 @@
     * { box-sizing: border-box; }
     body {
       font-family: system-ui, sans-serif;
-      max-width: 1020px;
-      margin: 2rem auto;
+      max-width: 1040px;
+      margin: 1.5rem auto 2.5rem;
       padding: 0 1rem;
       line-height: 1.45;
       color: #111827;
+    }
+    .top-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .disclaimer-bar {
+      background: #fefce8;
+      border: 1px solid #fde047;
+      color: #713f12;
+      border-radius: 6px;
+      padding: 0.55rem 0.8rem;
+      font-size: 0.85rem;
+      margin-top: 0.5rem;
     }
     label {
       display: block;
@@ -33,7 +49,7 @@
       width: 100%;
     }
     button {
-      margin-top: 0.7rem;
+      margin-top: 0.65rem;
       margin-right: 0.45rem;
       cursor: pointer;
       font-weight: 600;
@@ -41,6 +57,10 @@
     button.active-pick {
       outline: 2px solid #1d4ed8;
       background: #dbeafe;
+    }
+    button.selected-route-btn {
+      outline: 2px solid #0f766e;
+      background: #ccfbf1;
     }
     .grid-2 {
       display: grid;
@@ -88,7 +108,7 @@
       margin-top: 0.25rem;
     }
     #map {
-      height: 430px;
+      height: 440px;
       width: 100%;
       margin-top: 1rem;
       border-radius: 8px;
@@ -125,15 +145,39 @@
     .step-summary {
       background: #f1f5f9;
       border-radius: 6px;
-      padding: 0.7rem 0.85rem;
+      padding: 0.75rem 0.9rem;
       margin-top: 0.6rem;
       font-size: 0.92rem;
     }
-    .options-box {
-      margin-top: 0.5rem;
-      padding-left: 1.1rem;
-      font-size: 0.88rem;
+    .option-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 0.5rem 0.7rem;
+      margin-top: 0.45rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }
+    .option-card.optimal {
+      border-color: #0f766e;
+      background: #f0fdfa;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #1e293b;
+      margin-left: 0.35rem;
+    }
+    .badge.opt { background: #0f766e; color: #ffffff; }
+    .badge.ok { background: #dcfce7; color: #166534; }
+    .badge.warn { background: #fee2e2; color: #991b1b; }
     pre {
       background: #f4f4f6;
       padding: 1rem;
@@ -143,11 +187,22 @@
   </style>
 </head>
 <body>
-  <h1>Florida AAM Weather Risk Guard</h1>
-  <p>Flight-planning &amp; time-stepped risk simulation across Florida corridors.</p>
+  <div class="top-banner">
+    <div>
+      <h1 style="margin-bottom:0.2rem;">Florida AAM Weather Risk Guard</h1>
+      <p style="margin-top:0;">Flight-planning, dynamic weather simulation &amp; optimal reroute decision aid for Florida skies.</p>
+    </div>
+    <div>
+      <button type="button" id="spaceCoastDemoBtn">Load Space Coast Demo (KCOI → KLAL)</button>
+    </div>
+  </div>
+
+  <div class="disclaimer-bar" id="telemetryBanner">
+    <strong>Prototype Decision-Aid Only:</strong> Calculations are deterministic and grounded in NOAA/AviationWeather.gov METARs or labeled simulated cells. Human pilot/dispatcher sign-off is always required.
+  </div>
 
   <form id="assessForm">
-    <div class="grid-2">
+    <div class="grid-3">
       <label>
         Aircraft Preset
         <select id="aircraft_preset">
@@ -155,6 +210,7 @@
           <option value="evtol_archer">Archer Midnight (eVTOL)</option>
           <option value="regional_ctol">Regional Electric CTOL (9-Pax)</option>
           <option value="cargo_drone">Part 135 Autonomous Cargo UAS</option>
+          <option value="ga_trainer_c172">Cessna 172S Skyhawk (GA Trainer)</option>
         </select>
       </label>
 
@@ -166,17 +222,23 @@
           <option value="calm">Calm Baseline + Custom Weather Events</option>
         </select>
       </label>
+
+      <label>
+        Reroute / Decision Threshold (Risk Score)
+        <input type="number" id="action_threshold" value="50" min="10" max="95" step="5" />
+      </label>
     </div>
 
     <div class="grid-2">
       <div>
         <label for="origin_preset">Flying From (Origin)</label>
         <select id="origin_preset">
+          <option value="KCOI">Merritt Island Airport (KCOI · METAR ref KMLB)</option>
+          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
           <option value="KTPA">Tampa International (KTPA)</option>
           <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
           <option value="KMCO">Orlando International (KMCO)</option>
           <option value="KDAB">Daytona Beach International (KDAB)</option>
-          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
           <option value="KRSW">Fort Myers / Southwest FL (KRSW)</option>
           <option value="KPBI">West Palm Beach (KPBI)</option>
           <option value="KFLL">Fort Lauderdale (KFLL)</option>
@@ -193,11 +255,12 @@
       <div>
         <label for="destination_preset">Flying To (Destination)</label>
         <select id="destination_preset">
+          <option value="KCOI">Merritt Island Airport (KCOI · METAR ref KMLB)</option>
+          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
           <option value="KTPA">Tampa International (KTPA)</option>
           <option value="KLAL">Lakeland Linder / SunTrax Hub (KLAL)</option>
           <option value="KMCO" selected>Orlando International (KMCO)</option>
           <option value="KDAB">Daytona Beach International (KDAB)</option>
-          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
           <option value="KRSW">Fort Myers / Southwest FL (KRSW)</option>
           <option value="KPBI">West Palm Beach (KPBI)</option>
           <option value="KFLL">Fort Lauderdale (KFLL)</option>
@@ -279,9 +342,9 @@
     <div id="map" aria-label="Florida AAM corridor map"></div>
 
     <div class="panel">
-      <strong>Flight Timeline Scrubber &amp; Risk-Paced Playback</strong>
+      <strong>Flight Timeline Scrubber, Risk-Paced Playback &amp; Route Optimization</strong>
       <div class="hint">
-        Playback moves faster at low risk (~0.25s per step at 0 risk) and slows down as risk rises (~1.20s per step at 100 risk).
+        Playback moves faster at low risk (~0.25s/step at 0 risk) and slows down as risk rises. When risk reaches your threshold, candidate skirt and divert paths appear on the map so you can inspect or choose an alternate route.
       </div>
       <div class="sim-bar">
         <button type="button" id="playSimBtn" disabled>Play</button>
@@ -291,7 +354,7 @@
         <strong id="timeReadout">T+0m</strong>
       </div>
       <div id="stepSummary" class="step-summary">
-        Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps.
+        Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps and inspect optimal reroutes.
       </div>
     </div>
 
@@ -346,11 +409,12 @@
   ></script>
   <script>
     const WAYPOINT_PRESETS = {
+      KCOI: { name: "Merritt Island Airport (KCOI · ref KMLB)", lat: 28.3417, lon: -80.6856 },
+      KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458 },
       KTPA: { name: "Tampa International (KTPA)", lat: 27.9755, lon: -82.5332 },
       KLAL: { name: "Lakeland Linder / SunTrax Hub (KLAL)", lat: 27.9889, lon: -82.0186 },
       KMCO: { name: "Orlando International (KMCO)", lat: 28.4312, lon: -81.3081 },
       KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581 },
-      KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458 },
       KRSW: { name: "Fort Myers / Southwest FL (KRSW)", lat: 26.5362, lon: -81.7552 },
       KPBI: { name: "West Palm Beach (KPBI)", lat: 26.6832, lon: -80.0956 },
       KFLL: { name: "Fort Lauderdale (KFLL)", lat: 26.0726, lon: -80.1527 },
@@ -365,7 +429,7 @@
       KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581, zoneRadiusNm: 22 },
       KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458, zoneRadiusNm: 22 },
       KRSW: { name: "Fort Myers / Southwest FL (KRSW)", lat: 26.5362, lon: -81.7552, zoneRadiusNm: 24 },
-      KPBI: { name: "West Palm Beach (KPBI)", lat: 26.6832, lon: -80.0956, zoneRadiusNm: 22 },
+      KPBI: { name: "Palm Beach International (KPBI)", lat: 26.6832, lon: -80.0956, zoneRadiusNm: 22 },
       KFLL: { name: "Fort Lauderdale (KFLL)", lat: 26.0726, lon: -80.1527, zoneRadiusNm: 22 },
       KMIA: { name: "Miami International (KMIA)", lat: 25.7959, lon: -80.287, zoneRadiusNm: 24 },
       KJAX: { name: "Jacksonville International (KJAX)", lat: 30.4941, lon: -81.6879, zoneRadiusNm: 25 },
@@ -378,7 +442,10 @@
     };
 
     const form = document.getElementById("assessForm");
+    const spaceCoastDemoBtn = document.getElementById("spaceCoastDemoBtn");
+    const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
+    const actionThresholdInput = document.getElementById("action_threshold");
     const stationSelect = document.getElementById("station");
     const originSelect = document.getElementById("origin_preset");
     const destSelect = document.getElementById("destination_preset");
@@ -417,6 +484,7 @@
     let currentSimMinute = 0;
     let isPlaying = false;
     let playTimerId = null;
+    let selectedOptionId = null;
 
     let originPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
     let destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
@@ -483,6 +551,8 @@
       { color: "#111827", weight: 3, dashArray: "6, 6" }
     ).addTo(map);
 
+    const rerouteOverlayGroup = L.layerGroup().addTo(map);
+
     const aircraftMarker = L.circleMarker([originPoint.lat, originPoint.lon], {
       radius: 7,
       color: "#111827",
@@ -506,7 +576,6 @@
 
     function stepDelayMsForScore(score) {
       const clamped = Math.max(0, Math.min(100, Number(score) || 0));
-      // 0 risk -> ~250ms (0.25s); 100 risk -> ~1200ms (1.20s)
       return Math.round(250 + (clamped / 100) * 950);
     }
 
@@ -749,6 +818,7 @@
       const code = originSelect.value;
       if (WAYPOINT_PRESETS[code]) {
         originPoint = { ...WAYPOINT_PRESETS[code], code };
+        if (code === "KCOI") stationSelect.value = "KMLB";
         syncRouteVisualsAndMetrics();
       }
     });
@@ -759,6 +829,43 @@
         destPoint = { ...WAYPOINT_PRESETS[code], code };
         syncRouteVisualsAndMetrics();
       }
+    });
+
+    spaceCoastDemoBtn.addEventListener("click", () => {
+      stopPlayback();
+      originSelect.value = "KCOI";
+      destSelect.value = "KLAL";
+      originPoint = { ...WAYPOINT_PRESETS.KCOI, code: "KCOI" };
+      destPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
+      stationSelect.value = "KMLB";
+      stormSelect.value = "hybrid";
+      actionThresholdInput.value = 50;
+      simStepSelect.value = "5";
+      manualRouteOverride.checked = false;
+
+      // Place a moving sea-breeze squall line intersecting the KCOI -> KLAL corridor
+      weatherEvents = [
+        {
+          id: "WX-SB1",
+          presetKey: "medium",
+          shape: "cone",
+          lat: 28.18,
+          lon: -81.18,
+          headingDeg: 285,
+          speedKt: 16,
+          startMinute: 0,
+          durationMinutes: 35,
+          startRadiusNm: 7,
+          endRadiusNm: 11,
+        },
+      ];
+      eventCounter = 2;
+      syncRouteVisualsAndMetrics();
+      renderEventList();
+      renderWeatherOverlays();
+      refreshLiveZonesVisuals("KMLB");
+      map.setView([28.16, -81.35], 8);
+      form.requestSubmit();
     });
 
     function buildSweptPolygonCoords(
@@ -1018,17 +1125,77 @@
       setPickMode(null);
     });
 
-    function renderPilotOptionsHtml(options) {
+    function renderReroutePolylines(options, optimalId, activeOptionId) {
+      rerouteOverlayGroup.clearLayers();
+      if (!Array.isArray(options) || options.length === 0) return;
+
+      options.forEach((opt) => {
+        if (!Array.isArray(opt.route_waypoints) || opt.route_waypoints.length < 2) {
+          return;
+        }
+        const coords = opt.route_waypoints.map((pt) => [pt.lat, pt.lon]);
+        const isChosen = opt.id === activeOptionId;
+        const isOptimal = opt.id === optimalId;
+
+        const color = !opt.feasible
+          ? "#dc2626"
+          : isChosen
+          ? "#0f766e"
+          : isOptimal
+          ? "#0284c7"
+          : "#64748b";
+
+        const line = L.polyline(coords, {
+          color,
+          weight: isChosen ? 4.5 : isOptimal ? 3 : 2,
+          dashArray: isChosen ? undefined : "7, 7",
+          opacity: isChosen ? 0.95 : 0.65,
+        }).addTo(rerouteOverlayGroup);
+
+        line.bindTooltip(
+          `${opt.title}${isOptimal ? " [Optimal]" : ""} · Battery: ${
+            opt.resulting_battery_pct ?? "?"
+          }%`,
+          { sticky: true }
+        );
+      });
+    }
+
+    function renderPilotOptionsHtml(options, optimalDecision, activeOptionId) {
       if (!Array.isArray(options) || options.length === 0) return "";
-      const items = options
-        .map(
-          (opt) =>
-            `<li><strong>${opt.title}</strong> (${
-              opt.feasible ? "Feasible" : "Reserve/Status Constrained"
-            }): ${opt.detail}</li>`
-        )
+      const optimalId = optimalDecision?.id || null;
+
+      const cards = options
+        .map((opt) => {
+          const isOptimal = opt.id === optimalId;
+          const isSelected = opt.id === activeOptionId;
+          const hasPath =
+            Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2;
+          return `
+            <div class="option-card ${isOptimal ? "optimal" : ""}">
+              <div>
+                <strong>${opt.title}</strong>
+                ${isOptimal ? '<span class="badge opt">OPTIMAL</span>' : ""}
+                <span class="badge ${opt.feasible ? "ok" : "warn"}">${
+                  opt.feasible ? "Battery Feasible" : "Reserve Risk"
+                }</span>
+                <div class="hint" style="margin-top:0.2rem;">${opt.detail}</div>
+              </div>
+              ${
+                hasPath
+                  ? `<button type="button" class="${
+                      isSelected ? "selected-route-btn" : ""
+                    }" data-select-opt="${opt.id}">${
+                      isSelected ? "Active on Map" : "Draw on Map"
+                    }</button>`
+                  : ""
+              }
+            </div>
+          `;
+        })
         .join("");
-      return `<div style="margin-top:0.4rem;"><strong>Pilot / Dispatcher Options:</strong><ul class="options-box">${items}</ul></div>`;
+
+      return `<div style="margin-top:0.55rem;"><strong>Pilot / Dispatcher Decision Options:</strong>${cards}</div>`;
     }
 
     function updateAircraftMarkerAtTime(minute) {
@@ -1055,11 +1222,21 @@
           );
         }
 
+        const options = entry.risk.pilot_options || [];
+        const optimalId = entry.risk.optimal_decision?.id || null;
+        if (!selectedOptionId || !options.some((o) => o.id === selectedOptionId)) {
+          selectedOptionId = optimalId;
+        }
+
+        renderReroutePolylines(options, optimalId, selectedOptionId);
+
         const paceMs = stepDelayMsForScore(entry.risk.score);
         timeReadout.textContent = `T+${entry.time_minute}m / ${sim.total_flight_minutes}m`;
         stepSummary.innerHTML =
           `<strong>T+${entry.time_minute}m</strong> · Flown: <strong>${entry.flown_nm} NM</strong> · ` +
-          `Status: <strong>${entry.risk.status}</strong> (Score: <strong>${entry.risk.score}/100</strong> · Pace: <strong>${(paceMs / 1000).toFixed(2)}s/step</strong>)` +
+          `Status: <strong>${entry.risk.status}</strong> (Score: <strong>${entry.risk.score}/100</strong> · Threshold: ${sim.action_threshold} · Pace: ${(
+            paceMs / 1000
+          ).toFixed(2)}s/step)` +
           (entry.active_zone_code
             ? ` · Zone: <strong>${entry.active_zone_code}</strong>`
             : "") +
@@ -1067,10 +1244,22 @@
             ? ` · Event: <strong>${entry.intersecting_event_id}</strong>`
             : "") +
           `<br /><span class="hint">${entry.risk.action}</span>` +
-          renderPilotOptionsHtml(entry.risk.pilot_options);
+          renderPilotOptionsHtml(
+            options,
+            entry.risk.optimal_decision,
+            selectedOptionId
+          );
+
+        stepSummary.querySelectorAll("[data-select-opt]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            selectedOptionId = btn.getAttribute("data-select-opt");
+            updateAircraftMarkerAtTime(currentSimMinute);
+          });
+        });
 
         refreshLiveZonesVisuals(entry.active_zone_code);
       } else {
+        rerouteOverlayGroup.clearLayers();
         aircraftMarker.setLatLng([originPoint.lat, originPoint.lon]);
         aircraftMarker.setTooltipContent(`Aircraft T+${minute}m`);
         timeReadout.textContent = `T+${minute}m`;
@@ -1115,6 +1304,7 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       stopPlayback();
+      selectedOptionId = null;
 
       const payload = {
         aircraft_preset: document.getElementById("aircraft_preset").value,
@@ -1126,6 +1316,7 @@
         flight_heading_deg: Number(headingInput.value),
         data_age_minutes: 5,
         step_minutes: Number(simStepSelect.value) || 5,
+        action_threshold: Number(actionThresholdInput.value) || 50,
         weather_events: weatherEvents,
       };
 
@@ -1149,6 +1340,18 @@
         briefingBtn.disabled = false;
         briefingOutput.textContent =
           "Click 'Generate Plain-English Briefing' to summarize this assessment.";
+
+        if (data.live_meta?.observedIso) {
+          telemetryBanner.innerHTML =
+            `<strong>Prototype Decision-Aid Only:</strong> Live METARs grounded via AviationWeather.gov (Ref ${data.live_meta.station} obs: <code>${data.live_meta.observedIso}</code> · ${data.live_meta.station_count} stations active). ` +
+            (data.is_simulated
+              ? "<strong>Simulated moving weather cells overlaid.</strong> "
+              : "") +
+            "Human pilot/dispatcher sign-off is always required.";
+        } else {
+          telemetryBanner.innerHTML =
+            `<strong>Prototype Decision-Aid Only:</strong> <strong>Simulated corridor scenario active</strong> (deterministic rules). Human pilot/dispatcher sign-off is always required.`;
+        }
 
         if (
           Array.isArray(data.simulation?.timeline) &&
