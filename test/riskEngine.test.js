@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AIRCRAFT_PRESETS,
   DEFAULT_SIM_STEP_MINUTES,
+  FLORIDA_STATIONS,
   computeSegmentRisk,
   estimateAircraftResilience,
   evaluateWeatherEventAtTime,
@@ -232,6 +233,94 @@ test("relative exit is feasible when a moving cell is receding from the route", 
   assert.ok(escape);
   assert.equal(escape.feasible, true);
   assert.ok(escape.relative_exit_speed_kt > 0);
+});
+
+test("nearest-airport diversion exits an intersected cell before routing to an alternate", () => {
+  const event = {
+    id: "WX-DIVERT",
+    active: true,
+    position: aircraftPos,
+    radiusNm: 10,
+    strengthProfile: "uniform",
+    windKt: 25,
+    gustKt: 40,
+    headingDeg: 180,
+    speedKt: 8,
+    remainingMinutes: 35,
+    lifeDecayRatio: 1,
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: severeWeather,
+    routeDistanceNm: 60,
+    flownDistanceNm: 20,
+    flightHeadingDeg: 65,
+    aircraftPos,
+    origin,
+    destination,
+    intersectingEvent: event,
+    activeEventSnapshots: [event],
+  });
+  const divert = risk.pilot_options.find(
+    (option) => option.id === "nearest_airport_override"
+  );
+
+  assert.ok(divert);
+  assert.equal(divert.kind, "divert");
+  assert.equal(divert.nearest_airport_override, true);
+  assert.equal(divert.escape_event_id, event.id);
+  assert.ok(divert.escape_exit_minutes > 0);
+  assert.ok(divert.remaining_flight_minutes >= divert.escape_exit_minutes);
+  assert.ok(divert.feasible);
+  assert.notEqual(divert.divert_airport_code, destination.code);
+  assert.equal(
+    divert.route_waypoints.at(-1).lat,
+    FLORIDA_STATIONS[divert.divert_airport_code].lat
+  );
+  assert.ok(divert.remaining_flight_minutes > 0);
+});
+
+test("nearest-airport diversion is direct outside a cell and remains reserve-limited", () => {
+  const risk = computeSegmentRisk({
+    aircraft: {
+      ...AIRCRAFT_PRESETS.regional_ctol,
+      battery_range_nm: 30,
+    },
+    weather: severeWeather,
+    routeDistanceNm: 60,
+    flownDistanceNm: 25,
+    flightHeadingDeg: 65,
+    aircraftPos,
+    origin,
+    destination,
+  });
+  const divert = risk.pilot_options.find(
+    (option) => option.id === "nearest_airport_override"
+  );
+
+  assert.ok(divert);
+  assert.equal(divert.escape_event_id, undefined);
+  assert.equal(divert.route_waypoints.length, 5);
+  assert.equal(divert.nearest_airport_override, true);
+  assert.equal(divert.feasible, false);
+
+  const staleRisk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: severeWeather,
+    routeDistanceNm: 60,
+    flownDistanceNm: 25,
+    flightHeadingDeg: 65,
+    dataAgeMinutes: 61,
+    aircraftPos,
+    origin,
+    destination,
+  });
+  assert.equal(
+    staleRisk.pilot_options.find(
+      (option) => option.id === "nearest_airport_override"
+    ),
+    undefined
+  );
 });
 
 test("custom aircraft profiles are normalized and trainer presets remain available", () => {

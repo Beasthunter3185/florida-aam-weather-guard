@@ -1388,18 +1388,121 @@ function buildPilotOptions({
     });
   }
 
-  // Top 2 nearest alternate Florida stations
-// Top 2 nearest alternate Florida stations
+  // Keep the nearest modeled airport distinct from the ordinary alternate choices.
   if (aircraftPos) {
     const rankedAlternates = Object.values(FLORIDA_STATIONS)
+      .filter((station) => station.code !== destination?.code)
       .map((st) => ({
         ...st,
         distNm: distanceNmBetween(aircraftPos, st),
       }))
-      .sort((a, b) => a.distNm - b.distNm)
-      .slice(0, 2);
+      .sort((a, b) => a.distNm - b.distNm);
 
-    for (const alt of rankedAlternates) {
+    const nearestAirport = rankedAlternates[0];
+    if (nearestAirport && batteryEstimateAvailable) {
+      const escape = intersectingEvent
+        ? findCellEscape({
+            aircraftPos,
+            event: intersectingEvent,
+            aircraft,
+            destination: nearestAirport,
+            flightHeadingDeg,
+          })
+        : null;
+      const divertWaypoints = escape
+        ? [aircraftPos, escape.exitPoint, nearestAirport]
+        : [aircraftPos, nearestAirport];
+      const escapeMeta = escape
+        ? {
+            escape_event_id: intersectingEvent.id,
+            escape_leg_segment_count: 4,
+            escape_exit_minutes: escape.exitMinutes,
+            relative_exit_speed_kt: escape.relativeExitSpeedKt,
+          }
+        : {};
+      const nearestArgs = {
+        id: "nearest_airport_override",
+        kind: "divert",
+        title: `Divert to Nearest Modeled Airport (${nearestAirport.code})`,
+        rawWaypoints: divertWaypoints,
+        aircraft,
+        flownDistanceNm,
+        defaultHeadwindKt: headwindKt,
+        activeEventSnapshots,
+        targetLabel: nearestAirport.code,
+        escapeEventId: escape ? intersectingEvent.id : null,
+        escapeLegSegmentCount: escape ? 4 : 0,
+        extraMeta: {
+          divert_leg_nm: Math.round(nearestAirport.distNm * 10) / 10,
+          divert_airport_code: nearestAirport.code,
+          divert_airport_name: nearestAirport.name,
+          ...escapeMeta,
+        },
+      };
+      const initialEvaluation = evaluateCandidatePath({
+        ...nearestArgs,
+        extraMinutes: cumulativeExtraMinutes,
+      });
+      const routeDistanceNm = initialEvaluation.route_waypoints.reduce(
+        (total, point, index, points) =>
+          index === 0
+            ? total
+            : total + distanceNmBetween(points[index - 1], point),
+        0
+      );
+      const divertGroundspeed = Math.max(
+        initialEvaluation.avg_groundspeed_kt,
+        15
+      );
+      const routeMinutes = Math.ceil(
+        (routeDistanceNm / divertGroundspeed) * 60
+      );
+      const exitAndOnwardMinutes = escape
+        ? escape.exitMinutes +
+          Math.ceil(
+            (distanceNmBetween(escape.exitPoint, nearestAirport) /
+              divertGroundspeed) *
+              60
+          )
+        : 0;
+      const divertMinutes = Math.max(
+        1,
+        routeMinutes,
+        exitAndOnwardMinutes
+      );
+      const plannedRemainingMinutes =
+        (directRemainingNm / Math.max(effectiveGroundspeed, 15)) * 60;
+      const extraMinutes = Math.max(
+        0,
+        Math.ceil(divertMinutes - plannedRemainingMinutes)
+      );
+      const divertEval = evaluateCandidatePath({
+        ...nearestArgs,
+        extraMinutes: cumulativeExtraMinutes + extraMinutes,
+        extraMeta: {
+          ...nearestArgs.extraMeta,
+          divert_leg_nm: Number(routeDistanceNm.toFixed(1)),
+          divert_leg_minutes: divertMinutes,
+          remaining_flight_minutes: divertMinutes,
+          nearest_airport_override: true,
+        },
+      });
+      const altWx = liveMetarsByStation?.[nearestAirport.code]?.weather;
+      const altWxNote = altWx
+        ? ` Live ${nearestAirport.code}: ${altWx.wspd}G${altWx.wgst}kt, ${altWx.visib}SM.`
+        : ` Weather at ${nearestAirport.code} is unknown.`;
+      options.push({
+        ...divertEval,
+        extra_minutes: extraMinutes,
+        detail: `Nearest modeled airport ${nearestAirport.code} is ${routeDistanceNm.toFixed(
+          1
+        )} NM by this route (~${divertMinutes} min total${
+          escape ? `, estimated cell exit in ${escape.exitMinutes} min` : ""
+        }; +${extraMinutes} min vs. the planned remaining leg).${altWxNote} Airport/runway suitability, NOTAMs, and services are not modeled.`,
+      });
+    }
+
+    for (const alt of rankedAlternates.slice(1, 3)) {
       let divertEval = evaluateCandidatePath({
         id: `divert_${alt.code}`,
         kind: "divert",
@@ -1418,7 +1521,13 @@ function buildPilotOptions({
 
       const divertMinutes = Math.max(
         1,
-        Math.round((alt.distNm / Math.max(divertEval.avg_groundspeed_kt, 15)) * 60)
+        Math.ceil((alt.distNm / Math.max(divertEval.avg_groundspeed_kt, 15)) * 60)
+      );
+      const plannedRemainingMinutes =
+        (directRemainingNm / Math.max(effectiveGroundspeed, 15)) * 60;
+      const extraMinutes = Math.max(
+        0,
+        Math.ceil(divertMinutes - plannedRemainingMinutes)
       );
       divertEval = evaluateCandidatePath({
         id: `divert_${alt.code}`,
@@ -1430,9 +1539,13 @@ function buildPilotOptions({
         defaultHeadwindKt: headwindKt,
         activeEventSnapshots,
         targetLabel: alt.code,
-        extraMinutes: cumulativeExtraMinutes + divertMinutes,
+        extraMinutes: cumulativeExtraMinutes + extraMinutes,
         extraMeta: {
           divert_leg_nm: Math.round(alt.distNm * 10) / 10,
+          divert_leg_minutes: divertMinutes,
+          remaining_flight_minutes: divertMinutes,
+          divert_airport_code: alt.code,
+          divert_airport_name: alt.name,
         },
       });
 
@@ -1443,10 +1556,10 @@ function buildPilotOptions({
 
       options.push({
         ...divertEval,
-        extra_minutes: divertMinutes,
+        extra_minutes: extraMinutes,
         detail: `${alt.name} is ~${
           Math.round(alt.distNm * 10) / 10
-        } NM away (+${divertMinutes} min leg); arrival battery est. ${divertEval.resulting_battery_pct}% (${
+        } NM away (~${divertMinutes} min total; +${extraMinutes} min vs. planned); arrival battery est. ${divertEval.resulting_battery_pct}% (${
           divertEval.feasible ? "feasible" : "reserve/storm risk"
         })${altWxNote}.`,
       });

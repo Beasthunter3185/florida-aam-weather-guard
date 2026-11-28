@@ -1091,6 +1091,8 @@
           const alternateName =
             kind === "divert" && sourceDetail.includes(" is ~")
               ? sourceDetail.split(" is ~")[0]
+              : kind === "divert" && option.nearest_airport_override
+              ? `Nearest modeled airport ${option.divert_airport_code}`
               : option.title;
           const hazardNote = pathIntersectsHazard
             ? " Candidate route intersects a modeled high-intensity event."
@@ -1115,7 +1117,11 @@
               : projectedBatteryPct === null
               ? `${option.title}: battery reserve cannot be verified from the current telemetry.`
               : kind === "divert"
-              ? `${alternateName}: divert leg ~${option.divert_leg_nm ?? "?"} NM (+${option.extra_minutes || 0} min); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${liveWeatherNote}${hazardNote}`
+              ? `${alternateName}: divert leg ~${option.divert_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes ?? option.divert_leg_minutes ?? "?"} min total; +${option.extra_minutes || 0} min vs. planned); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${
+                  option.escape_exit_minutes
+                    ? ` Estimated cell exit in ${option.escape_exit_minutes} min.`
+                    : ""
+                }${option.nearest_airport_override ? " Airport/runway suitability, NOTAMs, and services are not modeled." : ""}${liveWeatherNote}${hazardNote}`
               : kind === "skirt"
               ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min at ${option.avg_groundspeed_kt ?? "?"} kt avg GS, relative speed ${option.avg_relative_speed_kt ?? "?"} kt); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${corridorNote}${forecastNote}${hazardNote}`
               : kind === "return"
@@ -2462,8 +2468,10 @@
           activeDestinationPoint = { ...lastWaypoint };
           if (opt.kind === "divert") {
             activeDestinationPoint = {
-              code: "DIVERT",
-              name: opt.title.replace(/^Divert to\s+/i, "Alternate "),
+              code: opt.divert_airport_code || "DIVERT",
+              name:
+                opt.divert_airport_name ||
+                opt.title.replace(/^Divert to\s+/i, "Alternate "),
               lat: lastWaypoint.lat,
               lon: lastWaypoint.lon,
             };
@@ -2474,6 +2482,20 @@
             destMarker.setPopupContent(
               `Divert Target: ${activeDestinationPoint.name}`
             );
+            const remainingFlightMinutes = Number(
+              opt.remaining_flight_minutes
+            );
+            if (
+              Number.isFinite(remainingFlightMinutes) &&
+              remainingFlightMinutes > 0
+            ) {
+              effectiveTotalMinutes =
+                currentSimMinute + remainingFlightMinutes;
+              extraFlightMinutes = Math.max(
+                0,
+                effectiveTotalMinutes - baseTotalMin - airborneHoldMinutesAccum
+              );
+            }
           }
         }
         activeRouteStartMinute = currentSimMinute;
