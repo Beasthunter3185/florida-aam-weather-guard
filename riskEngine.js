@@ -732,8 +732,7 @@ function buildSkirtWaypoints({
     startsInside && distanceToCenterNm > 0.1
       ? bearingDegBetween(center, aircraftPos)
       : rearBearing;
-  const clockwiseSweep =
-    (forwardBearing - startBearing + 360) % 360;
+  const clockwiseSweep = (forwardBearing - startBearing + 360) % 360;
   const sweepDeg =
     side === "left"
       ? clockwiseSweep
@@ -771,6 +770,33 @@ function buildSkirtWaypoints({
 
   if (destination) waypoints.push(destination);
   return waypoints;
+}
+
+function routeEconomyScore({
+  peakExposure = 0,
+  averageExposure = 0,
+  baselineBatteryPct,
+  candidateBatteryPct,
+  extraMinutes = 0,
+  residualExposure = false,
+}) {
+  const batteryCost =
+    Number.isFinite(baselineBatteryPct) &&
+    Number.isFinite(candidateBatteryPct)
+      ? Math.max(0, baselineBatteryPct - candidateBatteryPct) * 1.25
+      : 100;
+  const exposureCost = peakExposure * 0.5 + averageExposure * 0.25;
+  const timeCost = Math.max(0, safeNum(extraMinutes, 0)) * 0.35;
+  const residualCost = residualExposure ? 15 : 0;
+  return {
+    score: Number(
+      (batteryCost + exposureCost + timeCost + residualCost).toFixed(1)
+    ),
+    battery_cost: Number(batteryCost.toFixed(1)),
+    exposure_cost: Number(exposureCost.toFixed(1)),
+    time_cost: Number(timeCost.toFixed(1)),
+    residual_exposure_cost: residualCost,
+  };
 }
 
 function pointAlongRouteAtDistance(points, targetDistanceNm) {
@@ -905,6 +931,7 @@ function evaluateCandidatePath({
   escapeEventId = null,
   escapeLegSegmentCount = 0,
   hazardCheckSegmentCount = null,
+  protectedEventId = null,
   extraMeta = {},
 }) {
   const waypoints = buildSmoothCurvePoints(rawWaypoints, 4);
@@ -912,6 +939,8 @@ function evaluateCandidatePath({
   let totalHeadwindWeighted = 0;
   let totalRelSpeedWeighted = 0;
   let intersectsOtherHazard = false;
+  const intersectedEventIds = new Set();
+  const intersectedEventDetails = new Map();
   const effectiveGroundspeed = Math.max(aircraft.cruise_speed_kt, 15);
 
   for (let i = 0; i < waypoints.length - 1; i++) {
@@ -964,8 +993,28 @@ function evaluateCandidatePath({
           sampled.radialFactor >= 0.55);
       const withinHazardCheck =
         hazardCheckSegmentCount === null || i < hazardCheckSegmentCount;
-      if (!isInitialEscapeLeg && withinHazardCheck && crossesHighIntensity) {
+      const mustClearProtectedEvent = evSnap.id === protectedEventId;
+      if (
+        !isInitialEscapeLeg &&
+        (withinHazardCheck || mustClearProtectedEvent) &&
+        crossesHighIntensity
+      ) {
         intersectsOtherHazard = true;
+        intersectedEventIds.add(evSnap.id);
+        if (!intersectedEventDetails.has(evSnap.id)) {
+          intersectedEventDetails.set(evSnap.id, {
+            event_id: evSnap.id,
+            eta_minutes: Number(
+              (((legDistanceNm + segNm / 2) / effectiveGroundspeed) * 60).toFixed(
+                1
+              )
+            ),
+            distance_nm: Number(dMid.toFixed(1)),
+            radius_nm: Number(evSnap.radiusNm.toFixed(1)),
+            radial_factor: sampled.radialFactor,
+            strength_profile: evSnap.strengthProfile,
+          });
+        }
       }
 
       if (
@@ -1023,6 +1072,8 @@ function evaluateCandidatePath({
     title,
     feasible,
     intersects_other_hazard: intersectsOtherHazard,
+    intersected_event_ids: Array.from(intersectedEventIds),
+    intersected_event_details: Array.from(intersectedEventDetails.values()),
     avg_groundspeed_kt: Math.round(energyGroundspeed * 10) / 10,
     avg_relative_speed_kt: avgRelSpeedKt,
     resulting_battery_pct: arrivalBatteryPct,
@@ -1221,6 +1272,7 @@ function buildPilotOptions({
         extraMinutes: cumulativeExtraMinutes,
         escapeEventId: intersectingEvent.id,
         escapeLegSegmentCount: 4,
+        protectedEventId: intersectingEvent.id,
         extraMeta: {
           escape_event_id: intersectingEvent.id,
           escape_leg_segment_count: 4,
@@ -1259,6 +1311,7 @@ function buildPilotOptions({
         extraMinutes: cumulativeExtraMinutes,
         escapeEventId: intersectingEvent.id,
         escapeLegSegmentCount: 4,
+        protectedEventId: intersectingEvent.id,
         extraMeta: {
           escape_event_id: intersectingEvent.id,
           escape_leg_segment_count: 4,
@@ -1313,6 +1366,7 @@ function buildPilotOptions({
         escapeEventId: skirtEscapeMeta.escape_event_id,
         escapeLegSegmentCount: skirtEscapeMeta.escape_leg_segment_count || 0,
         hazardCheckSegmentCount,
+        protectedEventId: targetEvent?.id || null,
       });
 
       let totalLeg = 0;
@@ -1343,6 +1397,7 @@ function buildPilotOptions({
         extraMinutes: cumulativeExtraMinutes,
         extraMeta: {
           hazard_check_segment_count: hazardCheckSegmentCount,
+          target_event_id: targetEvent?.id || null,
           proactive_skirt_candidate: forecastOnly,
           forecast_event_id: forecastOnly ? proactiveHazard.event.id : null,
           forecast_first_exposure_minute: forecastOnly
@@ -1350,19 +1405,56 @@ function buildPilotOptions({
             : null,
           direct_forecast_peak_hazard_index:
             directRouteForecast.forecast_peak_hazard_index,
+          direct_forecast_hazard_index:
+            directRouteForecast.forecast_hazard_index,
           ...skirtEscapeMeta,
         },
         escapeEventId: skirtEscapeMeta.escape_event_id,
         escapeLegSegmentCount: skirtEscapeMeta.escape_leg_segment_count || 0,
         hazardCheckSegmentCount,
+        protectedEventId: targetEvent?.id || null,
       });
+
+      const riskReductionPoints =
+        directRouteForecast.forecast_peak_hazard_index -
+        baseEval.forecast_peak_hazard_index;
+      const residualExposureAllowed =
+        forecastOnly &&
+        baseEval.intersects_other_hazard &&
+        riskReductionPoints >= 20 &&
+        baseEval.forecast_hazard_index <=
+          directRouteForecast.forecast_hazard_index;
+      if (residualExposureAllowed) {
+        baseEval.feasible =
+          baseEval.resulting_battery_pct >= aircraft.min_reserve_pct;
+      }
+      baseEval.residual_exposure_allowed = residualExposureAllowed;
+      baseEval.risk_reduction_points = riskReductionPoints;
 
       options.push({
         ...baseEval,
         extra_distance_nm: extraDistanceNm,
         extra_minutes: extraMinutes,
         detail: `${sideLabel} arc adds ~${extraDistanceNm} NM (+${extraMinutes} min @ ${baseEval.avg_groundspeed_kt} kt avg GS, rel ${baseEval.avg_relative_speed_kt} kt), leaving ${baseEval.resulting_battery_pct}% battery${
-          baseEval.intersects_other_hazard ? " · WARNING: clips nearby storm" : ""
+          residualExposureAllowed
+            ? ` · Residual modeled exposure: ${baseEval.intersected_event_details
+                .map(
+                  (event) =>
+                    `${event.event_id} at ~${event.eta_minutes} min, ${event.distance_nm} NM from center (${event.radius_nm} NM radius, ${Math.round(
+                      event.radial_factor * 100
+                    )}% modeled strength)`
+                )
+                .join("; ")}. The 10-min peak falls by ${riskReductionPoints} points (${directRouteForecast.forecast_peak_hazard_index} to ${baseEval.forecast_peak_hazard_index}/100) with no increase in average exposure.`
+            : baseEval.intersects_other_hazard
+            ? ` · WARNING: modeled event crossing: ${baseEval.intersected_event_details
+                .map(
+                  (event) =>
+                    `${event.event_id} at ~${event.eta_minutes} min, ${event.distance_nm} NM from center (${event.radius_nm} NM radius, ${Math.round(
+                      event.radial_factor * 100
+                    )}% modeled strength)`
+                )
+                .join("; ")}`
+            : ""
         }.${
           forecastOnly
             ? ` Forecast: planned-route peak exposure ${directRouteForecast.forecast_peak_hazard_index}/100; this skirt peaks at ${baseEval.forecast_peak_hazard_index}/100, with first exposure expected in ${proactiveHazard.firstExposureMinute} min.`
@@ -1868,13 +1960,28 @@ function buildPilotOptions({
     });
   }
 
+  for (const option of options) {
+    option.route_economy = routeEconomyScore({
+      peakExposure: safeNum(
+        option.forecast_peak_hazard_index,
+        directRouteForecast.forecast_peak_hazard_index
+      ),
+      averageExposure: safeNum(
+        option.forecast_hazard_index,
+        directRouteForecast.forecast_hazard_index
+      ),
+      baselineBatteryPct: directArrivalBatteryPct,
+      candidateBatteryPct: option.resulting_battery_pct,
+      extraMinutes: option.extra_minutes,
+      residualExposure: option.residual_exposure_allowed,
+    });
+  }
+
   let optimal = null;
   const safeSkirts = options
     .filter((o) => o.kind === "skirt" && o.feasible)
     .sort(
-      (a, b) =>
-        a.forecast_hazard_index - b.forecast_hazard_index ||
-        b.resulting_battery_pct - a.resulting_battery_pct
+      (a, b) => a.route_economy.score - b.route_economy.score
     );
   const safeDiverts = options
     .filter((o) => o.kind === "divert" && o.feasible)
@@ -1889,10 +1996,7 @@ function buildPilotOptions({
             PREEMPTIVE_SKIRT_MIN_REDUCTION
     )
     .sort(
-      (a, b) =>
-        a.forecast_peak_hazard_index - b.forecast_peak_hazard_index ||
-        a.forecast_hazard_index - b.forecast_hazard_index ||
-        b.resulting_battery_pct - a.resulting_battery_pct
+      (a, b) => a.route_economy.score - b.route_economy.score
     );
 
   if (forecastOnly) {

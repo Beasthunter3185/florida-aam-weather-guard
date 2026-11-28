@@ -703,6 +703,7 @@
     let extraFlightMinutes = 0;
     let airborneHoldMinutesAccum = 0;
     let holdReassessmentMinute = null;
+    let diversionCompletion = null;
 
     function getRouteHeadingAtPosition(position) {
       if (!Array.isArray(activeWaypoints) || activeWaypoints.length < 2) {
@@ -937,9 +938,11 @@
         waypoints,
         escapeEventId = null,
         escapeLegSegmentCount = 0,
-        hazardCheckSegmentCount = null
+        hazardCheckSegmentCount = null,
+        protectedEventId = null
       ) => {
-        if (!Array.isArray(waypoints) || waypoints.length === 0) return false;
+        if (!Array.isArray(waypoints) || waypoints.length === 0) return [];
+        const intersectedEvents = new Map();
         const cruiseSpeedKt =
           Number(lastAssessment?.aircraft?.cruise_speed_kt) || 15;
         const headwindKt = Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
@@ -950,13 +953,6 @@
             waypoints[index - 1],
             waypoints[index]
           );
-          if (
-            hazardCheckSegmentCount !== null &&
-            index - 1 >= hazardCheckSegmentCount
-          ) {
-            distanceBeforeSegmentNm += segmentDistance;
-            continue;
-          }
           const sampleCount = Math.max(1, Math.ceil(segmentDistance / 2));
           const samples = Array.from({ length: sampleCount + 1 }, (_, sampleIndex) => {
             const fraction = sampleIndex / sampleCount;
@@ -973,6 +969,13 @@
           });
           for (let eventIndex = 0; eventIndex < weatherEvents.length; eventIndex += 1) {
             const event = weatherEvents[eventIndex];
+            if (
+              hazardCheckSegmentCount !== null &&
+              index - 1 >= hazardCheckSegmentCount &&
+              event.id !== protectedEventId
+            ) {
+              continue;
+            }
             if (
               event.id === escapeEventId &&
               index - 1 < escapeLegSegmentCount
@@ -1000,13 +1003,23 @@
                 event.strengthProfile !== "epicenter" ||
                 radialFactor >= 0.55
               ) {
-                return true;
+                if (!intersectedEvents.has(event.id)) {
+                  intersectedEvents.set(event.id, {
+                    eventId: event.id,
+                    etaMinutes: Number(etaMinutes.toFixed(1)),
+                    distanceNm: Number(distanceNm.toFixed(1)),
+                    radiusNm: Number(snap.radiusNm.toFixed(1)),
+                    radialFactor,
+                    strengthProfile: event.strengthProfile,
+                  });
+                }
+                break;
               }
             }
           }
           distanceBeforeSegmentNm += segmentDistance;
         }
-        return false;
+        return Array.from(intersectedEvents.values());
       };
 
       const refreshPilotOptions = (sourceOptions, score) => {
@@ -1055,6 +1068,9 @@
           let projectedBatteryPct = null;
           let feasible = false;
           let pathIntersectsHazard = false;
+          let pathHazards = [];
+          let residualExposureAllowed = false;
+          let riskReductionPoints = 0;
           if (kind === "ground_hold") {
             feasible = true;
             if (
@@ -1109,21 +1125,80 @@
                 (currentBatteryPct - routeBurnPct - extraBurnPct).toFixed(1)
               )
             );
-            pathIntersectsHazard =
-              kind !== "hold" &&
-              routeIntersectsActiveEvent(
-                routeWaypoints,
-                option.escape_event_id,
-                Number(option.escape_leg_segment_count) || 0,
-                Number.isFinite(Number(option.hazard_check_segment_count))
-                  ? Number(option.hazard_check_segment_count)
-                  : null
-              );
+            pathHazards =
+              kind !== "hold"
+                ? routeIntersectsActiveEvent(
+                    routeWaypoints,
+                    option.escape_event_id,
+                    Number(option.escape_leg_segment_count) || 0,
+                    Number.isFinite(Number(option.hazard_check_segment_count))
+                      ? Number(option.hazard_check_segment_count)
+                        : null,
+                      option.target_event_id || option.escape_event_id || null
+                  )
+                : [];
+            pathIntersectsHazard = pathHazards.length > 0;
+            riskReductionPoints =
+              Number(option.direct_forecast_peak_hazard_index) -
+              Number(option.forecast_peak_hazard_index);
+            const directForecastHazardIndex = Number(
+              option.direct_forecast_hazard_index
+            );
+            const candidateForecastHazardIndex = Number(
+              option.forecast_hazard_index
+            );
+            residualExposureAllowed =
+              option.proactive_skirt_candidate === true &&
+              pathHazards.length > 0 &&
+              riskReductionPoints >= 20 &&
+              Number.isFinite(directForecastHazardIndex) &&
+              Number.isFinite(candidateForecastHazardIndex) &&
+              candidateForecastHazardIndex <= directForecastHazardIndex;
             feasible =
               kind !== "risky_direct" &&
               projectedBatteryPct >= reservePct &&
-              !pathIntersectsHazard;
+              (!pathIntersectsHazard || residualExposureAllowed);
           }
+
+          const optionPeakExposure = Number(
+            option.forecast_peak_hazard_index
+          );
+          const basePeakExposure = Number(
+            baseEntry.risk?.forecast_peak_hazard_index
+          );
+          const optionAverageExposure = Number(option.forecast_hazard_index);
+          const baseAverageExposure = Number(
+            baseEntry.risk?.forecast_hazard_index
+          );
+          const peakExposure = Number.isFinite(optionPeakExposure)
+            ? optionPeakExposure
+            : Number.isFinite(basePeakExposure)
+            ? basePeakExposure
+            : Number(score) || 0;
+          const averageExposure = Number.isFinite(optionAverageExposure)
+            ? optionAverageExposure
+            : Number.isFinite(baseAverageExposure)
+            ? baseAverageExposure
+            : Number(score) || 0;
+          const batteryCost =
+            currentBatteryPct === null || projectedBatteryPct === null
+              ? 100
+              : Math.max(0, currentBatteryPct - projectedBatteryPct) * 1.25;
+          const exposureCost =
+            kind === "hold"
+              ? Math.max(peakExposure, Number(score) || 0) * 0.75
+              : peakExposure * 0.5 + averageExposure * 0.25;
+          const timeCost =
+            Math.max(0, Number(option.extra_minutes) || 0) * 0.35;
+          const residualExposureCost = residualExposureAllowed ? 15 : 0;
+          const routeEconomyScore = Number(
+            (
+              batteryCost +
+              exposureCost +
+              timeCost +
+              residualExposureCost
+            ).toFixed(1)
+          );
 
           const holdMinutes = Math.max(
             1,
@@ -1144,8 +1219,20 @@
               : kind === "divert" && option.nearest_airport_override
               ? `Nearest modeled airport ${option.divert_airport_code}`
               : option.title;
+          const hazardDetails = pathHazards
+            .map(
+              (event) =>
+                `${event.eventId} at ~${event.etaMinutes} min, ${event.distanceNm} NM from center (${event.radiusNm} NM radius, ${Math.round(
+                  event.radialFactor * 100
+                )}% modeled strength)`
+            )
+            .join("; ");
           const hazardNote = pathIntersectsHazard
-            ? " Candidate route intersects a modeled high-intensity event."
+            ? residualExposureAllowed
+              ? ` Residual modeled exposure: ${hazardDetails}. The 10-min peak falls by ${riskReductionPoints} points (${option.direct_forecast_peak_hazard_index} to ${option.forecast_peak_hazard_index}/100), and average exposure does not increase.`
+              : ` Candidate route crosses modeled event footprint${
+                  pathHazards.length === 1 ? "" : "s"
+                }: ${hazardDetails}.`
             : "";
           const corridorNote =
             option.id === "thread_gap"
@@ -1154,6 +1241,18 @@
           const forecastNote =
             Number(option.forecast_lookahead_minutes) > 0
               ? ` Next ${option.forecast_lookahead_minutes}-min moving-cell exposure index: ${option.forecast_hazard_index}/100 (lower is preferred).`
+              : "";
+          const economyNote =
+            kind === "skirt"
+              ? ` Route economy (lower is better): battery ${batteryCost.toFixed(
+                  1
+                )}, exposure ${exposureCost.toFixed(
+                  1
+                )}, added time ${timeCost.toFixed(1)}${
+                  residualExposureCost
+                    ? `, residual exposure ${residualExposureCost}`
+                    : ""
+                }.`
               : "";
           const avgGroundspeedText =
             option.avg_groundspeed_kt !== null &&
@@ -1185,9 +1284,9 @@
                     : ""
                 }${option.nearest_airport_override ? " Airport/runway suitability, NOTAMs, and services are not modeled." : ""}${liveWeatherNote}${hazardNote}`
               : kind === "skirt"
-              ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min${avgGroundspeedText}${relativeSpeedText}); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${corridorNote}${forecastNote}${
+              ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min${avgGroundspeedText}${relativeSpeedText}); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${corridorNote}${forecastNote}${economyNote}${
                   Number.isFinite(Number(option.hazard_check_segment_count))
-                    ? " Hazard screening covers the skirt maneuver; later cells are reevaluated as the flight progresses."
+                    ? " The target cell is screened along the full route; other cells are reevaluated as the flight progresses."
                     : ""
                 }${hazardNote}`
               : kind === "return"
@@ -1205,6 +1304,17 @@
             feasible,
             resulting_battery_pct: projectedBatteryPct,
             route_waypoints: routeWaypoints,
+            intersected_event_ids: pathHazards.map((event) => event.eventId),
+            intersected_event_details: pathHazards,
+            residual_exposure_allowed: residualExposureAllowed,
+            risk_reduction_points: riskReductionPoints,
+            route_economy_score: routeEconomyScore,
+            route_economy: {
+              battery_cost: batteryCost,
+              exposure_cost: exposureCost,
+              time_cost: timeCost,
+              residual_exposure_cost: residualExposureCost,
+            },
             detail,
           };
         });
@@ -1252,15 +1362,14 @@
         const distanceToCenterNm = distanceNmBetween(pos, center);
         const startsInside = distanceToCenterNm <= radiusNm;
         const forwardBearing = (headingDeg + 360) % 360;
-        const rearBearing = (forwardBearing + 180) % 360;
-        const startBearing =
-          startsInside && distanceToCenterNm > 0.1
-            ? bearingDegBetween(center, pos)
-            : rearBearing;
+        const startBearing = bearingDegBetween(center, pos);
+        const destinationBearing = currentDestination
+          ? bearingDegBetween(center, currentDestination)
+          : forwardBearing;
 
         return ["left", "right"].map((side) => {
           const clockwiseSweep =
-            (forwardBearing - startBearing + 360) % 360;
+            (destinationBearing - startBearing + 360) % 360;
           const sweepDeg =
             side === "left"
               ? clockwiseSweep
@@ -1332,6 +1441,7 @@
             extra_distance_nm: extraDistanceNm,
             extra_minutes: extraMinutes,
             route_waypoints: routeWaypoints,
+            target_event_id: primary.ev.id,
             escape_event_id: startsInside ? primary.ev.id : null,
             escape_leg_segment_count: startsInside ? 1 : 0,
             hazard_check_segment_count: maneuverSegmentCount,
@@ -1450,6 +1560,17 @@
           null;
         const refreshedOptions = refreshPilotOptions(options, riskScore);
         const optimalDecision =
+          refreshedOptions
+            .filter(
+              (option) =>
+                option.feasible &&
+                Number.isFinite(option.route_economy_score)
+            )
+            .sort(
+              (a, b) =>
+                a.route_economy_score - b.route_economy_score ||
+                b.resulting_battery_pct - a.resulting_battery_pct
+            )[0] ||
           refreshedOptions.find(
             (option) => option.id === preferredOption?.id && option.feasible
           ) ||
@@ -1872,6 +1993,7 @@
       activeRouteDecisionMinute = 0;
       activeRouteDecisionHeading = null;
       activeRouteStartMinute = 0;
+      diversionCompletion = null;
       activeDestinationPoint = { ...destPoint };
       activeWaypoints = [
         { lat: originPoint.lat, lon: originPoint.lon },
@@ -2142,6 +2264,7 @@
         { lat: destPoint.lat, lon: destPoint.lon },
       ];
       activeRouteDecisionHeading = null;
+      diversionCompletion = null;
       routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
 
       originCoordsEl.textContent = `${originPoint.name} (${originPoint.lat.toFixed(
@@ -2723,6 +2846,7 @@
         Number(opt.extra_minutes) || (isHold ? step : 0)
       );
 
+      const previousDiversionCompletion = diversionCompletion;
       activeRouteDecisionMinute = currentSimMinute;
       activeRouteDecisionHeading = getRouteHeadingAtPosition(currentPos);
       if (isHold) {
@@ -2741,8 +2865,15 @@
         effectiveTotalMinutes =
           Math.max(currentSimMinute, effectiveTotalMinutes || baseTotalMin) +
           deltaMin;
+        diversionCompletion = previousDiversionCompletion
+          ? {
+              ...previousDiversionCompletion,
+              arrivalMinute: effectiveTotalMinutes,
+            }
+          : null;
       } else if (opt.kind === "return") {
         holdReassessmentMinute = null;
+        diversionCompletion = null;
         activeDestinationPoint = { ...originPoint };
         activeWaypoints = Array.isArray(opt.route_waypoints)
           ? opt.route_waypoints.map((point) => ({
@@ -2760,7 +2891,13 @@
           Math.max(1, Number(opt.remaining_flight_minutes) || step);
       } else {
         holdReassessmentMinute = null;
-        extraFlightMinutes += deltaMin;
+        const isDivert = opt.kind === "divert";
+        if (isDivert) {
+          diversionCompletion = null;
+        }
+        if (!isDivert) {
+          extraFlightMinutes += deltaMin;
+        }
         if (Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2) {
           activeWaypoints = opt.route_waypoints.map((point) => ({
             lat: point.lat,
@@ -2788,23 +2925,36 @@
             const remainingFlightMinutes = Number(
               opt.remaining_flight_minutes
             );
-            if (
-              Number.isFinite(remainingFlightMinutes) &&
-              remainingFlightMinutes > 0
-            ) {
-              effectiveTotalMinutes =
-                currentSimMinute + remainingFlightMinutes;
-              extraFlightMinutes = Math.max(
-                0,
-                effectiveTotalMinutes - baseTotalMin - airborneHoldMinutesAccum
-              );
-            }
+            const divertDurationMinutes = Math.max(
+              1,
+              Number.isFinite(remainingFlightMinutes) && remainingFlightMinutes > 0
+                ? remainingFlightMinutes
+                : Number(opt.divert_leg_minutes) || step
+            );
+            effectiveTotalMinutes =
+              currentSimMinute + divertDurationMinutes;
+            extraFlightMinutes = Math.max(
+              0,
+              effectiveTotalMinutes - baseTotalMin - airborneHoldMinutesAccum
+            );
+            diversionCompletion = {
+              arrivalMinute: effectiveTotalMinutes,
+              airportName: activeDestinationPoint.name,
+            };
           }
         }
         activeRouteStartMinute = currentSimMinute;
-        effectiveTotalMinutes =
-          Math.max(currentSimMinute, effectiveTotalMinutes || baseTotalMin) +
-          deltaMin;
+        if (!isDivert) {
+          effectiveTotalMinutes =
+            Math.max(currentSimMinute, effectiveTotalMinutes || baseTotalMin) +
+            deltaMin;
+          diversionCompletion = previousDiversionCompletion
+            ? {
+                ...previousDiversionCompletion,
+                arrivalMinute: effectiveTotalMinutes,
+              }
+            : null;
+        }
       }
 
       timeSlider.max = effectiveTotalMinutes;
@@ -2938,8 +3088,16 @@
                 <div>
                   <strong>${opt.title}</strong>
                   ${isOpt ? '<span class="badge opt">OPTIMAL</span>' : ""}
-                  <span class="badge ${opt.feasible ? "ok" : "warn"}">${
-                    opt.feasible
+                  <span class="badge ${
+                    opt.residual_exposure_allowed
+                      ? "warn"
+                      : opt.feasible
+                      ? "ok"
+                      : "warn"
+                  }">${
+                    opt.residual_exposure_allowed
+                      ? "Residual Exposure · Risk Reduced"
+                      : opt.feasible
                       ? "Feasible"
                       : mayOverride
                       ? "Explicit Risk Override"
@@ -3013,6 +3171,14 @@
             ) {
               return;
             }
+            if (
+              chosen.residual_exposure_allowed &&
+              !window.confirm(
+                `This skirt still has modeled weather exposure. ${chosen.detail} Continue with this risk-reducing option?`
+              )
+            ) {
+              return;
+            }
             const resumeAfterDecision =
               Boolean(pendingPrompt?.triggerKey === triggerKey) &&
               pauseOnDecisionCheck.checked;
@@ -3078,6 +3244,33 @@
               : totalDistance + distanceNmBetween(flownTrail[index - 1], point),
           0
         );
+        if (
+          diversionCompletion &&
+          clampedMinute >= diversionCompletion.arrivalMinute
+        ) {
+          stopPlayback();
+          pendingPrompt = null;
+          activeDecisionTriggerKey = null;
+          decisionPromptPanel.classList.add("hidden");
+          decisionPromptPanel.innerHTML = "";
+          rerouteOverlayGroup.clearLayers();
+          aircraftMarker.setLatLng([pos.lat, pos.lon]);
+          aircraftMarker.setTooltipContent(
+            `Aircraft T+${clampedMinute}m (Diversion complete)`
+          );
+          timeSlider.value = clampedMinute;
+          timeReadout.textContent = `T+${clampedMinute}m / ${effectiveTotalMinutes}m`;
+          stepSummary.innerHTML =
+            `<strong>T+${clampedMinute}m</strong> · Flown: <strong>${flownDistanceNm.toFixed(
+              1
+            )} NM</strong> · <strong>Flight complete — diverted to ${
+              diversionCompletion.airportName
+            }.</strong>`;
+          refreshLiveZonesVisuals(null);
+          renderEventList();
+          renderWeatherOverlays();
+          return;
+        }
         const dynamicEntry = evaluateDynamicStepAtMinute(
           {
             ...entry,

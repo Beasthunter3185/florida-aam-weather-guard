@@ -263,12 +263,27 @@ test("entering a cell prompts below the risk threshold and offers dense edge ski
     activeEventSnapshots: [event],
   });
   const skirts = risk.pilot_options.filter((option) => option.kind === "skirt");
+  const feasibleSkirts = skirts.filter((option) => option.feasible);
 
   assert.ok(risk.score < DEFAULT_ACTION_THRESHOLD);
   assert.equal(risk.event_entry_prompt, true);
   assert.deepEqual(risk.event_entry_event_ids, [event.id]);
   assert.equal(skirts.length, 2);
-  assert.ok(skirts.some((option) => option.feasible));
+  assert.ok(feasibleSkirts.length > 0);
+  assert.ok(
+    feasibleSkirts.every(
+      (option) =>
+        Number.isFinite(option.route_economy.score) &&
+        option.route_economy.battery_cost >= 0 &&
+        option.route_economy.time_cost >= 0
+    )
+  );
+  assert.equal(
+    risk.optimal_decision.id,
+    [...feasibleSkirts].sort(
+      (a, b) => a.route_economy.score - b.route_economy.score
+    )[0].id
+  );
   assert.ok(skirts.every((option) => option.route_waypoints.length >= 30));
   assert.ok(
     skirts.every(
@@ -322,6 +337,14 @@ test("a skirt clears its target cell while leaving later cells for a new prompt"
 
   assert.equal(risk.event_entry_event_ids.includes(laterEvent.id), false);
   assert.ok(skirts.some((option) => option.feasible));
+  assert.ok(
+    skirts
+      .filter((option) => option.feasible)
+      .every(
+        (option) =>
+          !option.intersected_event_ids.includes(targetEvent.id)
+      )
+  );
   assert.ok(
     skirts.every(
       (option) =>
@@ -389,6 +412,56 @@ test("a feasible skirt can prompt before the planned route reaches a storm", () 
         option.kind === "forecast_continue" &&
         option.feasible === false &&
         option.allow_override === true
+    )
+  );
+});
+
+test("a risk-reducing preemptive skirt remains available with target-cell residual exposure", () => {
+  const event = {
+    id: "WX-PREEMPTIVE-EDGE",
+    active: true,
+    position: { lat: 27.75, lon: -80.46 },
+    radiusNm: 12,
+    strengthProfile: "uniform",
+    windKt: 14,
+    gustKt: 22,
+    headingDeg: 90,
+    speedKt: 0,
+    remainingMinutes: 45,
+    minutesUntilStart: 0,
+    lifeDecayRatio: 1,
+    visib: 6,
+    ceiling_ft: 3500,
+    wxString: "VCSH",
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: 30,
+    flownDistanceNm: 0,
+    flightHeadingDeg: 45,
+    dataAgeMinutes: 1,
+    aircraftPos,
+    origin,
+    destination,
+    activeEventSnapshots: [event],
+  });
+  const residualSkirts = risk.pilot_options.filter(
+    (option) =>
+      option.proactive_skirt_candidate && option.residual_exposure_allowed
+  );
+
+  assert.equal(risk.preemptive_skirt_available, true);
+  assert.ok(residualSkirts.length > 0);
+  assert.ok(
+    residualSkirts.every(
+      (option) =>
+        option.feasible &&
+        option.intersected_event_ids.includes(event.id) &&
+        option.forecast_peak_hazard_index <=
+          risk.forecast_peak_hazard_index - 20 &&
+        option.forecast_hazard_index <= risk.forecast_hazard_index &&
+        option.detail.includes(`Residual modeled exposure: ${event.id}`)
     )
   );
 });
