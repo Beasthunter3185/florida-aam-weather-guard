@@ -1578,6 +1578,9 @@ function applyPilotDecision(opt, currentPos) {
           btn.addEventListener("click", () => {
             const optId = btn.getAttribute("data-commit-opt");
             const chosen = entry.risk.pilot_options.find((o) => o.id === optId);
+            if (chosen?.kind === "hold") {
+              decidedTriggerKeys.delete(triggerKey);
+            }
             applyPilotDecision(chosen, aircraftPos);
             if (pauseOnDecisionCheck.checked) {
               isPlaying = true;
@@ -1820,6 +1823,11 @@ function applyPilotDecision(opt, currentPos) {
         updateAircraftMarkerAtTime(currentSimMinute, false);
       } catch (err) {
         lastAssessment = null;
+        extraFlightMinutes = 0;
+        holdMinutesAccum = 0;
+        effectiveTotalMinutes = 0;
+        timeSlider.max = 0;
+        timeSlider.value = 0;
         timeSlider.disabled = true;
         playSimBtn.disabled = true;
         resetFlightBtn.disabled = true;
