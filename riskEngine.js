@@ -269,6 +269,206 @@ export function destinationPoint(start, bearingDeg, distanceNm) {
   };
 }
 
+function pointToSegmentDistanceNm(point, start, end) {
+  const referenceLat = toRad((point.lat + start.lat + end.lat) / 3);
+  const toLocal = ({ lat, lon }) => ({
+    x: toRad(lon) * Math.cos(referenceLat) * 3440.065,
+    y: toRad(lat) * 3440.065,
+  });
+  const p = toLocal(point);
+  const a = toLocal(start);
+  const b = toLocal(end);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const fraction =
+    lengthSquared > 0
+      ? Math.min(
+          1,
+          Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared)
+        )
+      : 0;
+  return Math.hypot(p.x - (a.x + fraction * dx), p.y - (a.y + fraction * dy));
+}
+
+export function findPreemptiveRoute({
+  start,
+  destination,
+  activeEventSnapshots = [],
+  clearanceNm = 2.5,
+  cruiseSpeedKt = 100,
+}) {
+  if (!start || !destination || !Array.isArray(activeEventSnapshots)) return null;
+
+  const directDistanceNm = distanceNmBetween(start, destination);
+  if (directDistanceNm <= 0) return null;
+  const groundSpeedKt = Math.max(15, safeNum(cruiseSpeedKt, 100));
+  const obstacles = activeEventSnapshots
+    .filter((event) => event && !event.expired && event.position)
+    .map((event) => {
+      const minutesUntilStart = Math.max(
+        0,
+        safeNum(event.minutesUntilStart, 0)
+      );
+      const directEtaMinutes =
+        (distanceNmBetween(start, event.position) / groundSpeedKt) * 60;
+      if (
+        minutesUntilStart > directEtaMinutes ||
+        directEtaMinutes - minutesUntilStart >
+          safeNum(event.remainingMinutes, Infinity)
+      ) {
+        return null;
+      }
+
+      const eventElapsedMinutes = Math.max(
+        0,
+        directEtaMinutes - minutesUntilStart
+      );
+      const center =
+        eventElapsedMinutes > 0 && event.speedKt > 0
+          ? destinationPoint(
+              event.position,
+              event.headingDeg,
+              (event.speedKt * eventElapsedMinutes) / 60
+            )
+          : event.position;
+      const radiusNm = Math.max(0, safeNum(event.radiusNm, 0));
+      const bufferedRadiusNm = radiusNm + Math.max(0, clearanceNm);
+      if (
+        pointToSegmentDistanceNm(center, start, destination) >
+          bufferedRadiusNm + 12 &&
+        distanceNmBetween(start, center) > bufferedRadiusNm
+      ) {
+        return null;
+      }
+      return {
+        id: event.id,
+        center,
+        radiusNm,
+        bufferedRadiusNm,
+        startsInside:
+          event.active === true &&
+          distanceNmBetween(start, event.position) <= radiusNm,
+      };
+    })
+    .filter(Boolean);
+
+  if (obstacles.length === 0) return null;
+
+  const nodes = [
+    { point: start, isStart: true },
+    { point: destination, isDestination: true },
+  ];
+  const ringSegments = 16;
+  for (const obstacle of obstacles) {
+    const nodeRadius =
+      obstacle.bufferedRadiusNm / Math.cos(Math.PI / ringSegments);
+    for (let segment = 0; segment < ringSegments; segment += 1) {
+      nodes.push({
+        point: destinationPoint(
+          obstacle.center,
+          (segment * 360) / ringSegments,
+          nodeRadius
+        ),
+        obstacleId: obstacle.id,
+      });
+    }
+  }
+
+  const edgeDistance = (a, b) => distanceNmBetween(a.point, b.point);
+  const edgeIsClear = (a, b) => {
+    for (const obstacle of obstacles) {
+      const startInside =
+        a.isStart &&
+        distanceNmBetween(a.point, obstacle.center) <=
+          obstacle.bufferedRadiusNm;
+      if (
+        startInside &&
+        distanceNmBetween(b.point, obstacle.center) >
+          obstacle.bufferedRadiusNm
+      ) {
+        continue;
+      }
+      if (
+        pointToSegmentDistanceNm(obstacle.center, a.point, b.point) <
+        obstacle.bufferedRadiusNm - 0.05
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const distances = nodes.map(() => Infinity);
+  const previous = nodes.map(() => -1);
+  const visited = new Set();
+  distances[0] = 0;
+
+  while (visited.size < nodes.length) {
+    let currentIndex = -1;
+    for (let index = 0; index < nodes.length; index += 1) {
+      if (
+        !visited.has(index) &&
+        (currentIndex < 0 || distances[index] < distances[currentIndex])
+      ) {
+        currentIndex = index;
+      }
+    }
+    if (currentIndex < 0 || !Number.isFinite(distances[currentIndex])) break;
+    if (currentIndex === 1) break;
+    visited.add(currentIndex);
+
+    for (let nextIndex = 1; nextIndex < nodes.length; nextIndex += 1) {
+      if (visited.has(nextIndex) || nextIndex === currentIndex) continue;
+      if (!edgeIsClear(nodes[currentIndex], nodes[nextIndex])) continue;
+      const distance = edgeDistance(nodes[currentIndex], nodes[nextIndex]);
+      const currentToDestination = distanceNmBetween(
+        nodes[currentIndex].point,
+        destination
+      );
+      const nextToDestination = distanceNmBetween(
+        nodes[nextIndex].point,
+        destination
+      );
+      const backwardPenalty = Math.max(
+        0,
+        nextToDestination - currentToDestination
+      );
+      const nextDistance =
+        distances[currentIndex] + distance + backwardPenalty * 0.15;
+      if (nextDistance < distances[nextIndex]) {
+        distances[nextIndex] = nextDistance;
+        previous[nextIndex] = currentIndex;
+      }
+    }
+  }
+
+  if (!Number.isFinite(distances[1])) return null;
+  const path = [];
+  for (let index = 1; index >= 0; index = previous[index]) {
+    path.push(index);
+    if (index === 0) break;
+  }
+  if (path[path.length - 1] !== 0) return null;
+  path.reverse();
+  const waypoints = path.map((index) => nodes[index].point);
+  const escapeEventIds = obstacles
+    .filter((obstacle) => obstacle.startsInside)
+    .map((obstacle) => obstacle.id);
+  return {
+    waypoints,
+    escapeEventIds,
+    distanceNm: waypoints.reduce(
+      (total, point, index) =>
+        index === 0
+          ? total
+          : total + distanceNmBetween(waypoints[index - 1], point),
+      0
+    ),
+    directDistanceNm,
+  };
+}
+
 export function resolveAircraft(presetKey, customAircraft) {
   const base = AIRCRAFT_PRESETS[presetKey] || AIRCRAFT_PRESETS.regional_ctol;
   if (!customAircraft || typeof customAircraft !== "object") {
@@ -929,6 +1129,7 @@ function evaluateCandidatePath({
   targetLabel,
   extraMinutes = 0,
   escapeEventId = null,
+  escapeEventIds = [],
   escapeLegSegmentCount = 0,
   hazardCheckSegmentCount = null,
   protectedEventId = null,
@@ -941,6 +1142,7 @@ function evaluateCandidatePath({
   let intersectsOtherHazard = false;
   const intersectedEventIds = new Set();
   const intersectedEventDetails = new Map();
+  const escapedEventIds = new Set([escapeEventId, ...escapeEventIds]);
   const effectiveGroundspeed = Math.max(aircraft.cruise_speed_kt, 15);
 
   for (let i = 0; i < waypoints.length - 1; i++) {
@@ -986,7 +1188,9 @@ function evaluateCandidatePath({
       const dMid = distanceNmBetween(mid, projectedSnap.position);
       const sampled = sampleEventWeatherAtPoint(projectedSnap, mid);
       const isInitialEscapeLeg =
-        evSnap.id === escapeEventId && i < escapeLegSegmentCount;
+        escapedEventIds.has(evSnap.id) &&
+        (i < escapeLegSegmentCount ||
+          distanceNmBetween(p1, evSnap.position) <= evSnap.radiusNm);
       const crossesHighIntensity =
         dMid <= evSnap.radiusNm + 0.5 &&
         (evSnap.strengthProfile !== "epicenter" ||
@@ -1030,6 +1234,13 @@ function evaluateCandidatePath({
         const stormAlongTrackKt = evSnap.speedKt * Math.cos(stormTowardRad);
         segRelSpeed = Math.max(10, Math.abs(gs - stormAlongTrackKt));
         strongestSampledGust = sampled.weather.wgst;
+      }
+
+      if (
+        escapedEventIds.has(evSnap.id) &&
+        distanceNmBetween(p2, evSnap.position) > evSnap.radiusNm + 0.5
+      ) {
+        escapedEventIds.delete(evSnap.id);
       }
     }
 
@@ -1644,6 +1855,57 @@ function buildPilotOptions({
           }; ${gapEval.side === "direct" ? "direct gap route" : `${gapEval.side} arc around downstream event`}, adds ~${gapEval.extraDistanceNm} NM (+${gapEval.extraMinutes} min @ ${gapEval.avg_groundspeed_kt} kt avg GS), est. ${gapEval.resulting_battery_pct}% battery${
             gapEval.intersects_other_hazard ? " · clips hazard edge" : ""
           }. Lower modeled intensity is not a real-world safety assessment.`,
+        });
+      }
+    }
+
+    if (destination && activeEventSnapshots.length > 0) {
+      const preemptiveRoute = findPreemptiveRoute({
+        start: aircraftPos,
+        destination,
+        activeEventSnapshots,
+        clearanceNm: 2.5,
+        cruiseSpeedKt: effectiveGroundspeed,
+      });
+      if (preemptiveRoute && preemptiveRoute.waypoints.length > 2) {
+        const preemptiveEvaluation = evaluateCandidatePath({
+          id: "preemptive_route",
+          kind: "skirt",
+          title: "Preemptive Route Around Storm Cells",
+          rawWaypoints: preemptiveRoute.waypoints,
+          aircraft,
+          flownDistanceNm,
+          defaultHeadwindKt: headwindKt,
+          activeEventSnapshots,
+          targetLabel: "storm cells",
+          escapeEventIds: preemptiveRoute.escapeEventIds,
+          escapeLegSegmentCount: 1,
+          extraMinutes: cumulativeExtraMinutes,
+          extraMeta: {
+            preemptive_route: true,
+            escape_event_ids: preemptiveRoute.escapeEventIds,
+            escape_leg_segment_count: 1,
+          },
+        });
+        const extraDistanceNm = Math.max(
+          0,
+          Number(
+            (preemptiveRoute.distanceNm - directRemainingNm).toFixed(1)
+          )
+        );
+        const extraMinutes = Math.max(
+          0,
+          Math.ceil(
+            (extraDistanceNm /
+              Math.max(preemptiveEvaluation.avg_groundspeed_kt, 15)) *
+              60
+          )
+        );
+        options.push({
+          ...preemptiveEvaluation,
+          extra_distance_nm: extraDistanceNm,
+          extra_minutes: extraMinutes,
+          detail: `Pathfinds around modeled storm cells while favoring progress toward the destination; adds ~${extraDistanceNm} NM (+${extraMinutes} min). This simplified route is not real-world flight guidance.`,
         });
       }
     }

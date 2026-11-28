@@ -342,7 +342,7 @@
 
       <div id="weatherBuilderBody">
         <div class="hint">
-          Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (darkest/strongest at the center, progressively lighter/weaker toward the edge), plus optional custom wind speed (kt). <strong>Skirt</strong> arcs around one cell; <strong>Thread</strong> passes through a modeled gap between cells. Candidate routes use a simplified 10-minute moving-cell lookahead. These estimates are illustrative, not forecasts or real-world safety guidance.
+          Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (darkest/strongest at the center, progressively lighter/weaker toward the edge), plus optional custom wind speed (kt). <strong>Skirt</strong> arcs around one cell; <strong>Thread</strong> passes through a modeled gap; <strong>Preemptive Route</strong> pathfinds around multiple cells while favoring progress toward the destination. Candidate routes use a simplified 10-minute moving-cell lookahead. These estimates are illustrative, not forecasts or real-world safety guidance.
         </div>
 
         <div class="grid-3">
@@ -942,10 +942,12 @@
         escapeEventId = null,
         escapeLegSegmentCount = 0,
         hazardCheckSegmentCount = null,
-        protectedEventId = null
+        protectedEventId = null,
+        escapeEventIds = []
       ) => {
         if (!Array.isArray(waypoints) || waypoints.length === 0) return [];
         const intersectedEvents = new Map();
+        const escapedEventIds = new Set([escapeEventId, ...escapeEventIds]);
         const cruiseSpeedKt =
           Number(lastAssessment?.aircraft?.cruise_speed_kt) || 15;
         const headwindKt = Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
@@ -979,10 +981,27 @@
             ) {
               continue;
             }
-            if (
-              event.id === escapeEventId &&
-              index - 1 < escapeLegSegmentCount
-            ) {
+            if (escapedEventIds.has(event.id)) {
+              if (index - 1 < escapeLegSegmentCount) continue;
+              const endpointEtaMinutes =
+                ((distanceBeforeSegmentNm + segmentDistance) /
+                  groundSpeedKt) *
+                60;
+              const endpointSnap = getEventSnapshotAtMinute(
+                event,
+                minute + endpointEtaMinutes
+              );
+              if (
+                endpointSnap.active &&
+                distanceNmBetween(
+                  waypoints[index],
+                  endpointSnap.currentPos
+                ) <=
+                  endpointSnap.radiusNm + 0.5
+              ) {
+                continue;
+              }
+              escapedEventIds.delete(event.id);
               continue;
             }
             for (const point of samples) {
@@ -1137,7 +1156,8 @@
                     Number.isFinite(Number(option.hazard_check_segment_count))
                       ? Number(option.hazard_check_segment_count)
                         : null,
-                      option.target_event_id || option.escape_event_id || null
+                      option.target_event_id || option.escape_event_id || null,
+                    option.escape_event_ids
                   )
                 : [];
             pathIntersectsHazard = pathHazards.length > 0;
@@ -1160,7 +1180,9 @@
             feasible =
               kind !== "risky_direct" &&
               projectedBatteryPct >= reservePct &&
-              (!pathIntersectsHazard || residualExposureAllowed);
+              (option.safe_through_current_cells ||
+                !pathIntersectsHazard ||
+                residualExposureAllowed);
           }
 
           const optionPeakExposure = Number(
@@ -1272,6 +1294,8 @@
           const detail =
             kind === "ground_hold"
               ? "Wait on the ground, then reassess before departure. Ground holding does not consume airborne battery."
+              : kind === "monitor" && option.safe_through_current_cells
+              ? option.detail
               : kind === "hold"
               ? projectedBatteryPct === null
                 ? "Remain at the current position and reassess; battery reserve cannot be verified."
@@ -1467,7 +1491,11 @@
         const reusableOptions = sourceOptions
           .filter(
             (option) =>
-              option.kind !== "skirt" &&
+              (option.kind !== "skirt" ||
+                option.id === "preemptive_route") &&
+              option.id !== "continue_current_route" &&
+              (option.kind !== "risky_direct" ||
+                !continueThroughCurrentCells) &&
               (option.kind !== "escape" ||
                 option.escape_event_id === primary?.ev.id)
           )
@@ -1507,8 +1535,24 @@
             return { ...option, route_waypoints: routeWaypoints };
           });
 
-        const holdMinutes = getSimulationStepMinutes();
         const currentDestination = activeDestinationPoint || destPoint;
+        if (continueThroughCurrentCells && currentDestination) {
+          options.push({
+            id: "continue_current_route",
+            kind: "monitor",
+            title: "Continue on Current Track",
+            feasible: true,
+            safe_through_current_cells: true,
+            extra_minutes: 0,
+            route_waypoints: [
+              { lat: pos.lat, lon: pos.lon },
+              { lat: currentDestination.lat, lon: currentDestination.lon },
+            ],
+            detail: `Modeled risk remains below the ${actionThreshold}-point threshold through the current cell${hitting.length === 1 ? "" : "s"}; conditions will be checked again as the route progresses.`,
+          });
+        }
+
+        const holdMinutes = getSimulationStepMinutes();
         const isAirborne = Number(baseEntry.flown_nm) > 0.1;
         if (options.length === 0) {
           options.push({
@@ -1773,6 +1817,124 @@
           ? "REROUTE / DIVERT"
           : "NO-GO / HOLD";
       const eventIds = hitting.map((h) => h.ev.id);
+      const scoreEventAtPosition = (event, snapshot, distanceNm, headingDeg) => {
+        const preset =
+          EVENT_PROFILE_WEATHER[event.presetKey] ||
+          EVENT_PROFILE_WEATHER.medium;
+        const radial =
+          event.strengthProfile === "epicenter"
+            ? Math.max(
+                0.25,
+                1 - (Number(event.radialDecayPerNm) || 0.05) * distanceNm
+              )
+            : 1;
+        const intensity = radial * snapshot.lifeDecayRatio;
+        const baseWind = event.useCustomWind
+          ? Number(event.windKt) || 0
+          : preset.wind;
+        const baseGust = event.useCustomWind
+          ? Math.max(
+              baseWind,
+              baseWind * (preset.wind > 0 ? preset.gust / preset.wind : 1)
+            )
+          : preset.gust;
+        const wind = baseWind * intensity;
+        const gust = Math.max(wind, baseGust * intensity);
+        const windAngle =
+          ((Number(event.headingDeg) - headingDeg) * Math.PI) / 180;
+        const crosswind = Math.abs(gust * Math.sin(windAngle));
+        let visibility = preset.visibility;
+        let ceiling = preset.ceiling;
+        if (radial < 0.6) {
+          visibility = Math.min(10, visibility + (1 - radial) * 4);
+          ceiling = Math.min(10000, ceiling + (1 - radial) * 2000);
+        }
+        const wx = radial < 0.45 ? "" : preset.wx;
+        let eventScore = 0;
+        if (gust >= Number(aircraft?.max_gust_kt)) eventScore += 45;
+        else if (gust >= Number(aircraft?.max_gust_kt) * 0.8) {
+          eventScore += 20;
+        }
+        if (crosswind >= Number(aircraft?.max_crosswind_kt)) eventScore += 35;
+        if (
+          visibility < (ifrCertified ? 1 : 3) ||
+          ceiling < (ifrCertified ? 500 : 1000)
+        ) {
+          eventScore += 35;
+        }
+        if (
+          wx.includes("TS") ||
+          wx.includes("SQ") ||
+          wx.includes("GR")
+        ) {
+          eventScore += Math.round(50 * intensity);
+        }
+        return Math.min(100, eventScore);
+      };
+      const continueThroughCurrentCells = (() => {
+        if (
+          score >= actionThreshold ||
+          dynamicArrivalBatteryPct === null ||
+          dynamicArrivalBatteryPct < reservePct
+        ) {
+          return false;
+        }
+        const currentEvents = weatherEvents.filter((event) =>
+          eventIds.includes(event.id)
+        );
+        if (currentEvents.length === 0) return false;
+        const horizon = Math.min(
+          180,
+          Math.max(1, Math.ceil(effectiveTotalMinutes - minute))
+        );
+        for (let offset = 1; offset <= horizon; offset += 1) {
+          const sampleMinute = minute + offset;
+          const samplePos = pointOnActiveRouteAtMinute(
+            sampleMinute,
+            effectiveTotalMinutes
+          );
+          const sampleHeading = getRouteHeadingAtPosition(samplePos);
+          const sampleHits = [];
+          for (const event of currentEvents) {
+            const snapshot = getEventSnapshotAtMinute(event, sampleMinute);
+            if (!snapshot.active) continue;
+            const distanceNm = distanceNmBetween(
+              samplePos,
+              snapshot.currentPos
+            );
+            if (distanceNm <= snapshot.radiusNm) {
+              sampleHits.push({
+                event,
+                snapshot,
+                distanceNm,
+                intensity:
+                  (event.strengthProfile === "epicenter"
+                    ? Math.max(
+                        0.25,
+                        1 -
+                          (Number(event.radialDecayPerNm) || 0.05) *
+                            distanceNm
+                      )
+                    : 1) * snapshot.lifeDecayRatio,
+              });
+            }
+          }
+          if (sampleHits.length === 0) return true;
+          sampleHits.sort((a, b) => b.intensity - a.intensity);
+          const strongest = sampleHits[0];
+          if (
+            scoreEventAtPosition(
+              strongest.event,
+              strongest.snapshot,
+              strongest.distanceNm,
+              sampleHeading
+            ) >= actionThreshold
+          ) {
+            return false;
+          }
+        }
+        return true;
+      })();
       const { options, optimalDecision } = getDynamicPilotOptions(
         score,
         primary
@@ -3143,7 +3305,7 @@
             : `Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})`
           : `Available Pilot Options — Risk ${entry.risk.score}/100 (${entry.risk.status})`;
         const promptAction = eventEntryPrompt
-          ? `The aircraft has entered modeled weather cell${eventEntryEventIds.length > 1 ? "s" : ""} ${eventEntryEventIds.join(" + ")}. Choose an exit, skirt, hold, or diversion if feasible; the entry prompt is independent of the current risk score. Model only—not flight guidance.`
+          ? `The aircraft has entered modeled weather cell${eventEntryEventIds.length > 1 ? "s" : ""} ${eventEntryEventIds.join(" + ")}. Choose to continue if modeled risk stays below threshold, take a preemptive route, exit, skirt, hold, or divert. The entry prompt is independent of the current risk score. Model only—not flight guidance.`
           : preemptiveSkirtAvailable
           ? `Current risk is below the prompt threshold, but ${
               entry.risk.preemptive_event_ids.join(" + ")

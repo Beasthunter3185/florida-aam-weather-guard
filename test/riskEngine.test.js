@@ -7,6 +7,7 @@ import {
   DEFAULT_SIM_STEP_MINUTES,
   FLORIDA_STATIONS,
   computeSegmentRisk,
+  destinationPoint,
   estimateAircraftResilience,
   evaluateWeatherEventAtTime,
   normalizeWeatherEvent,
@@ -543,6 +544,124 @@ test("three overlapping weather presets are all included in entry and skirt chec
         option.feasible === false || option.intersects_other_hazard === false
     )
   );
+});
+
+test("three-cell demo has a feasible preemptive route around all modeled cells", () => {
+  const demoOrigin = { lat: 27.9755, lon: -82.5332, code: "KTPA" };
+  const demoDestination = { lat: 28.4312, lon: -81.3081, code: "KMCO" };
+  const eventDefinitions = [
+    {
+      id: "WX-SMALL",
+      presetKey: "small",
+      shape: "cylinder",
+      strengthProfile: "uniform",
+      lat: 28.0,
+      lon: -82.45,
+      headingDeg: 65,
+      speedKt: 4,
+      startMinute: 0,
+      durationMinutes: 30,
+      startRadiusNm: 8,
+      endRadiusNm: 8,
+    },
+    {
+      id: "WX-MEDIUM",
+      presetKey: "medium",
+      shape: "cylinder",
+      strengthProfile: "epicenter",
+      radialDecayPerNm: 0.09,
+      lat: 28.1,
+      lon: -82.2,
+      headingDeg: 110,
+      speedKt: 8,
+      startMinute: 0,
+      durationMinutes: 35,
+      startRadiusNm: 8.5,
+      endRadiusNm: 8.5,
+    },
+    {
+      id: "WX-LARGE",
+      presetKey: "large",
+      shape: "cone",
+      strengthProfile: "epicenter",
+      radialDecayPerNm: 0.07,
+      lat: 28.22,
+      lon: -81.92,
+      headingDeg: 290,
+      speedKt: 10,
+      startMinute: 0,
+      durationMinutes: 40,
+      startRadiusNm: 9,
+      endRadiusNm: 13,
+    },
+  ];
+  const events = eventDefinitions.map((event) =>
+    evaluateWeatherEventAtTime(normalizeWeatherEvent(event), 0)
+  );
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: distanceNmBetween(demoOrigin, demoDestination),
+    flownDistanceNm: 0,
+    flightHeadingDeg: 65,
+    dataAgeMinutes: 1,
+    aircraftPos: demoOrigin,
+    origin: demoOrigin,
+    destination: demoDestination,
+    intersectingEvent: events[0],
+    activeEventSnapshots: events,
+  });
+  const preemptiveRoute = risk.pilot_options.find(
+    (option) => option.id === "preemptive_route"
+  );
+
+  assert.equal(risk.score, 0);
+  assert.ok(preemptiveRoute);
+  assert.equal(preemptiveRoute.feasible, true);
+  assert.deepEqual(preemptiveRoute.intersected_event_ids, []);
+  assert.ok(preemptiveRoute.route_waypoints.length > 2);
+  assert.equal(
+    preemptiveRoute.route_waypoints.at(-1).lat,
+    demoDestination.lat
+  );
+  assert.equal(
+    preemptiveRoute.route_waypoints.at(-1).lon,
+    demoDestination.lon
+  );
+
+  const currentMinute = 4;
+  const currentPosition = destinationPoint(
+    demoOrigin,
+    65,
+    (AIRCRAFT_PRESETS.regional_ctol.cruise_speed_kt * currentMinute) / 60
+  );
+  const currentEvents = eventDefinitions.map((event) =>
+    evaluateWeatherEventAtTime(
+      normalizeWeatherEvent(event),
+      currentMinute
+    )
+  );
+  const midFlightRisk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: CLEAR_BASELINE_WEATHER,
+    routeDistanceNm: distanceNmBetween(currentPosition, demoDestination),
+    flownDistanceNm: 11.3,
+    flightHeadingDeg: 67,
+    dataAgeMinutes: 1,
+    aircraftPos: currentPosition,
+    origin: demoOrigin,
+    destination: demoDestination,
+    intersectingEvent: currentEvents[0],
+    activeEventSnapshots: currentEvents,
+  });
+  const midFlightPreemptiveRoute = midFlightRisk.pilot_options.find(
+    (option) => option.id === "preemptive_route"
+  );
+
+  assert.ok(midFlightPreemptiveRoute);
+  assert.equal(midFlightPreemptiveRoute.feasible, true);
+  assert.ok(midFlightPreemptiveRoute.escape_event_ids.includes("WX-MEDIUM"));
+  assert.deepEqual(midFlightPreemptiveRoute.intersected_event_ids, []);
 });
 
 test("relative exit is feasible when a moving cell is receding from the route", () => {
