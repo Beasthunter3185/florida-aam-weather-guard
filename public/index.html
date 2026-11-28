@@ -13,7 +13,7 @@
     * { box-sizing: border-box; }
     body {
       font-family: system-ui, sans-serif;
-      max-width: 1040px;
+      max-width: 1060px;
       margin: 1.5rem auto 2.5rem;
       padding: 0 1rem;
       line-height: 1.45;
@@ -79,6 +79,13 @@
       padding: 0.9rem 1rem;
       margin-top: 1rem;
     }
+    .decision-box {
+      background: #fffbeb;
+      border: 2px solid #f59e0b;
+      border-radius: 8px;
+      padding: 0.85rem 1rem;
+      margin-top: 0.7rem;
+    }
     .panel-header {
       display: flex;
       justify-content: space-between;
@@ -108,7 +115,7 @@
       margin-top: 0.25rem;
     }
     #map {
-      height: 440px;
+      height: 450px;
       width: 100%;
       margin-top: 1rem;
       border-radius: 8px;
@@ -153,7 +160,7 @@
       background: #ffffff;
       border: 1px solid #cbd5e1;
       border-radius: 6px;
-      padding: 0.5rem 0.7rem;
+      padding: 0.55rem 0.75rem;
       margin-top: 0.45rem;
       display: flex;
       justify-content: space-between;
@@ -190,10 +197,11 @@
   <div class="top-banner">
     <div>
       <h1 style="margin-bottom:0.2rem;">Florida AAM Weather Risk Guard</h1>
-      <p style="margin-top:0;">Flight-planning, dynamic weather simulation &amp; optimal reroute decision aid for Florida skies.</p>
+      <p style="margin-top:0;">Flight-planning, dynamic weather simulation &amp; interactive reroute decision aid for Florida skies.</p>
     </div>
-    <div>
-      <button type="button" id="spaceCoastDemoBtn">Load Space Coast Demo (KCOI → KLAL)</button>
+    <div class="pick-row">
+      <button type="button" id="spaceCoastDemoBtn">Space Coast Demo (KCOI → KLAL)</button>
+      <button type="button" id="overlapDemoBtn">Overlapping Cells Demo</button>
     </div>
   </div>
 
@@ -224,7 +232,7 @@
       </label>
 
       <label>
-        Reroute / Decision Threshold (Risk Score)
+        Decision Prompt Threshold (Risk Score)
         <input type="number" id="action_threshold" value="50" min="10" max="95" step="5" />
       </label>
     </div>
@@ -277,23 +285,41 @@
 
     <div class="panel">
       <div class="panel-header">
-        <strong>Moving Weather Event Builder (2D Cylinder / Cone Track)</strong>
+        <strong>Moving Weather Event Builder (Uniform vs. Epicenter Falloff)</strong>
         <button type="button" id="toggleWeatherBuilderBtn">Hide Weather Builder</button>
       </div>
 
       <div id="weatherBuilderBody">
         <div class="hint">
-          Place custom weather cells for unforecasted or pop-up variables (used in <strong>Hybrid</strong> and <strong>Calm + Events</strong> modes). Drag the hollow handle to orient heading and travel distance over duration.
+          Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (strongest at center, weakening with distance at a constant decay rate per NM), plus optional custom wind speed (kt).
         </div>
 
         <div class="grid-3">
           <label>
-            Event Preset (Fixed Strength)
+            Event Preset
             <select id="ev_preset">
               <option value="small">Small: Sea-Breeze Gusts</option>
               <option value="medium" selected>Medium: I-4 Squall Line</option>
               <option value="large">Large: Severe Microburst Cell</option>
             </select>
+          </label>
+
+          <label>
+            Radial Strength Profile
+            <select id="ev_profile">
+              <option value="uniform" selected>Uniform Across Cell</option>
+              <option value="epicenter">Epicenter Falloff (Strongest at Center)</option>
+            </select>
+          </label>
+
+          <label>
+            Distance Decay Rate (/ NM)
+            <input type="number" id="ev_decay_rate" value="0" min="0" max="0.25" step="0.01" />
+          </label>
+
+          <label>
+            Custom Wind / Center Speed (kt)
+            <input type="number" id="ev_wind_kt" placeholder="Auto from preset" min="0" max="90" step="1" />
           </label>
 
           <label>
@@ -304,6 +330,16 @@
             </select>
           </label>
 
+          <label>
+            Time Step Interval
+            <select id="sim_step_minutes">
+              <option value="1">1 Minute Steps</option>
+              <option value="5" selected>5 Minute Steps</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="grid-3">
           <label>
             Duration (min)
             <input type="number" id="ev_duration" value="30" min="5" max="180" step="5" />
@@ -317,14 +353,6 @@
           <label>
             End Radius (NM, for Cone)
             <input type="number" id="ev_end_radius" value="8" min="1" max="50" step="1" />
-          </label>
-
-          <label>
-            Time Step Interval
-            <select id="sim_step_minutes">
-              <option value="1">1 Minute Steps</option>
-              <option value="5" selected>5 Minute Steps</option>
-            </select>
           </label>
         </div>
 
@@ -342,9 +370,18 @@
     <div id="map" aria-label="Florida AAM corridor map"></div>
 
     <div class="panel">
-      <strong>Flight Timeline Scrubber, Risk-Paced Playback &amp; Route Optimization</strong>
+      <div class="panel-header">
+        <strong>Interactive Flight Timeline &amp; Decision Prompt</strong>
+        <div>
+          <label class="inline-check" style="margin-top:0; margin-right:0.6rem;">
+            <input type="checkbox" id="pauseOnDecisionCheck" checked />
+            Pause on threshold prompt
+          </label>
+          <button type="button" id="resetFlightBtn" disabled>Reset Flight (T+0m)</button>
+        </div>
+      </div>
       <div class="hint">
-        Playback moves faster at low risk (~0.25s/step at 0 risk) and slows down as risk rises. When risk reaches your threshold, candidate skirt and divert paths appear on the map so you can inspect or choose an alternate route.
+        Playback paces by risk (~0.25s/step at 0 risk; slower at high risk) and pauses when risk reaches your threshold so you can choose a maneuver that alters the aircraft's path.
       </div>
       <div class="sim-bar">
         <button type="button" id="playSimBtn" disabled>Play</button>
@@ -353,6 +390,7 @@
         <input type="range" id="timeSlider" min="0" max="0" step="5" value="0" disabled />
         <strong id="timeReadout">T+0m</strong>
       </div>
+      <div id="decisionPromptPanel" class="decision-box hidden"></div>
       <div id="stepSummary" class="step-summary">
         Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps and inspect optimal reroutes.
       </div>
@@ -443,6 +481,7 @@
 
     const form = document.getElementById("assessForm");
     const spaceCoastDemoBtn = document.getElementById("spaceCoastDemoBtn");
+    const overlapDemoBtn = document.getElementById("overlapDemoBtn");
     const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
     const actionThresholdInput = document.getElementById("action_threshold");
@@ -453,6 +492,15 @@
     const pickDestBtn = document.getElementById("pickDestBtn");
     const toggleWeatherBuilderBtn = document.getElementById("toggleWeatherBuilderBtn");
     const weatherBuilderBody = document.getElementById("weatherBuilderBody");
+    const evPresetSelect = document.getElementById("ev_preset");
+    const evProfileSelect = document.getElementById("ev_profile");
+    const evDecayRateInput = document.getElementById("ev_decay_rate");
+    const evWindKtInput = document.getElementById("ev_wind_kt");
+    const evShapeSelect = document.getElementById("ev_shape");
+    const evDurationInput = document.getElementById("ev_duration");
+    const evStartRadiusInput = document.getElementById("ev_start_radius");
+    const evEndRadiusInput = document.getElementById("ev_end_radius");
+    const simStepSelect = document.getElementById("sim_step_minutes");
     const placeEventBtn = document.getElementById("placeEventBtn");
     const clearEventsBtn = document.getElementById("clearEventsBtn");
     const originCoordsEl = document.getElementById("originCoords");
@@ -461,18 +509,15 @@
     const headingInput = document.getElementById("flight_heading_deg");
     const syncRouteBtn = document.getElementById("syncRouteBtn");
     const manualRouteOverride = document.getElementById("manualRouteOverride");
-    const evPresetSelect = document.getElementById("ev_preset");
-    const evShapeSelect = document.getElementById("ev_shape");
-    const evDurationInput = document.getElementById("ev_duration");
-    const evStartRadiusInput = document.getElementById("ev_start_radius");
-    const evEndRadiusInput = document.getElementById("ev_end_radius");
-    const simStepSelect = document.getElementById("sim_step_minutes");
     const eventListEl = document.getElementById("eventList");
+    const pauseOnDecisionCheck = document.getElementById("pauseOnDecisionCheck");
+    const resetFlightBtn = document.getElementById("resetFlightBtn");
     const playSimBtn = document.getElementById("playSimBtn");
     const stepBackBtn = document.getElementById("stepBackBtn");
     const stepFwdBtn = document.getElementById("stepFwdBtn");
     const timeSlider = document.getElementById("timeSlider");
     const timeReadout = document.getElementById("timeReadout");
+    const decisionPromptPanel = document.getElementById("decisionPromptPanel");
     const stepSummary = document.getElementById("stepSummary");
     const output = document.getElementById("output");
     const briefingBtn = document.getElementById("briefingBtn");
@@ -485,6 +530,12 @@
     let isPlaying = false;
     let playTimerId = null;
     let selectedOptionId = null;
+
+    // Interactive trajectory state ("Oregon Trail" branching)
+    let activeWaypoints = [];
+    let flownTrail = [];
+    let decidedTriggerKeys = new Set();
+    let pendingPrompt = null;
 
     let originPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
     let destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
@@ -548,8 +599,14 @@
         [originPoint.lat, originPoint.lon],
         [destPoint.lat, destPoint.lon],
       ],
-      { color: "#111827", weight: 3, dashArray: "6, 6" }
+      { color: "#111827", weight: 2.5, dashArray: "6, 6" }
     ).addTo(map);
+
+    const flownTrailLine = L.polyline([], {
+      color: "#0f766e",
+      weight: 4,
+      opacity: 0.9,
+    }).addTo(map);
 
     const rerouteOverlayGroup = L.layerGroup().addTo(map);
 
@@ -565,6 +622,21 @@
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
 
+    function syncProfileDefaults() {
+      if (evProfileSelect.value === "epicenter") {
+        if (Number(evDecayRateInput.value) <= 0) {
+          evDecayRateInput.value = "0.05";
+        }
+        evDecayRateInput.disabled = false;
+      } else {
+        evDecayRateInput.value = "0";
+        evDecayRateInput.disabled = true;
+      }
+    }
+
+    evProfileSelect.addEventListener("change", syncProfileDefaults);
+    syncProfileDefaults();
+
     function stopPlayback() {
       isPlaying = false;
       if (playTimerId !== null) {
@@ -579,9 +651,61 @@
       return Math.round(250 + (clamped / 100) * 950);
     }
 
+    function pointAlongPolyline(pts, fraction) {
+      if (!Array.isArray(pts) || pts.length === 0) return originPoint;
+      if (pts.length === 1 || fraction <= 0) return { lat: pts[0].lat, lon: pts[0].lon };
+      if (fraction >= 1) return { lat: pts[pts.length - 1].lat, lon: pts[pts.length - 1].lon };
+
+      let totalLen = 0;
+      const segLens = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const d = distanceNmBetween(pts[i], pts[i + 1]);
+        segLens.push(d);
+        totalLen += d;
+      }
+      if (totalLen <= 0) return { lat: pts[0].lat, lon: pts[0].lon };
+
+      const targetDist = totalLen * fraction;
+      let acc = 0;
+      for (let i = 0; i < segLens.length; i++) {
+        if (acc + segLens[i] >= targetDist) {
+          const localFrac = segLens[i] > 0 ? (targetDist - acc) / segLens[i] : 0;
+          return {
+            lat: Number((pts[i].lat + (pts[i + 1].lat - pts[i].lat) * localFrac).toFixed(5)),
+            lon: Number((pts[i].lon + (pts[i + 1].lon - pts[i].lon) * localFrac).toFixed(5)),
+          };
+        }
+        acc += segLens[i];
+      }
+      return { lat: pts[pts.length - 1].lat, lon: pts[pts.length - 1].lon };
+    }
+
+    function resetBranchedFlightState() {
+      stopPlayback();
+      pendingPrompt = null;
+      decidedTriggerKeys.clear();
+      selectedOptionId = null;
+      activeWaypoints = [
+        { lat: originPoint.lat, lon: originPoint.lon },
+        { lat: destPoint.lat, lon: destPoint.lon },
+      ];
+      flownTrail = [{ lat: originPoint.lat, lon: originPoint.lon }];
+      flownTrailLine.setLatLngs([]);
+      routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
+      decisionPromptPanel.classList.add("hidden");
+      decisionPromptPanel.innerHTML = "";
+    }
+
+    resetFlightBtn.addEventListener("click", () => {
+      if (!lastAssessment?.simulation?.timeline?.length) return;
+      resetBranchedFlightState();
+      currentSimMinute = 0;
+      timeSlider.value = 0;
+      updateAircraftMarkerAtTime(0, false);
+    });
+
     function scheduleNextPlayStep() {
-      if (!isPlaying || !Array.isArray(lastAssessment?.simulation?.timeline)) return;
-      const timeline = lastAssessment.simulation.timeline;
+      if (!isPlaying || pendingPrompt || !Array.isArray(lastAssessment?.simulation?.timeline)) return;
       const maxMin = Number(timeSlider.max) || 0;
       const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
 
@@ -591,15 +715,18 @@
       }
 
       const activeEntry =
-        timeline.find((s) => s.time_minute === currentSimMinute) || timeline[0];
+        lastAssessment.simulation.timeline.find((s) => s.time_minute === currentSimMinute) ||
+        lastAssessment.simulation.timeline[0];
       const delayMs = stepDelayMsForScore(activeEntry?.risk?.score ?? 0);
 
       playTimerId = setTimeout(() => {
-        if (!isPlaying) return;
+        if (!isPlaying || pendingPrompt) return;
         currentSimMinute = Math.min(maxMin, currentSimMinute + step);
         timeSlider.value = currentSimMinute;
-        updateAircraftMarkerAtTime(currentSimMinute);
-        scheduleNextPlayStep();
+        updateAircraftMarkerAtTime(currentSimMinute, true);
+        if (!pendingPrompt && isPlaying) {
+          scheduleNextPlayStep();
+        }
       }, delayMs);
     }
 
@@ -608,11 +735,16 @@
       if (isPlaying) {
         stopPlayback();
       } else {
+        if (pendingPrompt) {
+          stopPlayback();
+          return;
+        }
         const maxMin = Number(timeSlider.max) || 0;
         if (currentSimMinute >= maxMin) {
+          resetBranchedFlightState();
           currentSimMinute = 0;
           timeSlider.value = 0;
-          updateAircraftMarkerAtTime(0);
+          updateAircraftMarkerAtTime(0, false);
         }
         isPlaying = true;
         playSimBtn.textContent = "Pause";
@@ -632,9 +764,7 @@
             const payload = await resp.json();
             liveMetarsByStation = payload.metars || {};
           }
-        } catch (_) {
-          // Ignore transient fetch errors during visual sync
-        }
+        } catch (_) {}
       }
 
       Object.entries(STATION_ZONES).forEach(([code]) => {
@@ -796,10 +926,11 @@
       destMarker.setLatLng([destPoint.lat, destPoint.lon]);
       destMarker.setPopupContent(`Destination: ${destPoint.name}`);
 
-      routeLine.setLatLngs([
-        [originPoint.lat, originPoint.lon],
-        [destPoint.lat, destPoint.lon],
-      ]);
+      activeWaypoints = [
+        { lat: originPoint.lat, lon: originPoint.lon },
+        { lat: destPoint.lat, lon: destPoint.lon },
+      ];
+      routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
 
       originCoordsEl.textContent = `${originPoint.name} (${originPoint.lat.toFixed(
         4
@@ -811,7 +942,7 @@
       if (!manualRouteOverride.checked) {
         applyMapRouteMetrics();
       }
-      updateAircraftMarkerAtTime(currentSimMinute);
+      updateAircraftMarkerAtTime(currentSimMinute, false);
     }
 
     originSelect.addEventListener("change", () => {
@@ -832,7 +963,6 @@
     });
 
     spaceCoastDemoBtn.addEventListener("click", () => {
-      stopPlayback();
       originSelect.value = "KCOI";
       destSelect.value = "KLAL";
       originPoint = { ...WAYPOINT_PRESETS.KCOI, code: "KCOI" };
@@ -843,12 +973,14 @@
       simStepSelect.value = "5";
       manualRouteOverride.checked = false;
 
-      // Place a moving sea-breeze squall line intersecting the KCOI -> KLAL corridor
       weatherEvents = [
         {
           id: "WX-SB1",
           presetKey: "medium",
           shape: "cone",
+          strengthProfile: "epicenter",
+          radialDecayPerNm: 0.05,
+          useCustomWind: false,
           lat: 28.18,
           lon: -81.18,
           headingDeg: 285,
@@ -865,6 +997,60 @@
       renderWeatherOverlays();
       refreshLiveZonesVisuals("KMLB");
       map.setView([28.16, -81.35], 8);
+      form.requestSubmit();
+    });
+
+    overlapDemoBtn.addEventListener("click", () => {
+      originSelect.value = "KTPA";
+      destSelect.value = "KMCO";
+      originPoint = { ...WAYPOINT_PRESETS.KTPA, code: "KTPA" };
+      destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
+      stationSelect.value = "KLAL";
+      stormSelect.value = "calm";
+      actionThresholdInput.value = 50;
+      simStepSelect.value = "5";
+      manualRouteOverride.checked = false;
+
+      // Two nearby cells with a narrow corridor gap so gap-threading & skirt clearance are tested
+      weatherEvents = [
+        {
+          id: "WX-N",
+          presetKey: "medium",
+          shape: "cylinder",
+          strengthProfile: "epicenter",
+          radialDecayPerNm: 0.05,
+          useCustomWind: false,
+          lat: 28.34,
+          lon: -81.88,
+          headingDeg: 110,
+          speedKt: 10,
+          startMinute: 0,
+          durationMinutes: 35,
+          startRadiusNm: 6,
+          endRadiusNm: 6,
+        },
+        {
+          id: "WX-S",
+          presetKey: "medium",
+          shape: "cylinder",
+          strengthProfile: "epicenter",
+          radialDecayPerNm: 0.05,
+          useCustomWind: false,
+          lat: 28.05,
+          lon: -81.84,
+          headingDeg: 70,
+          speedKt: 10,
+          startMinute: 0,
+          durationMinutes: 35,
+          startRadiusNm: 6,
+          endRadiusNm: 6,
+        },
+      ];
+      eventCounter = 3;
+      syncRouteVisualsAndMetrics();
+      renderEventList();
+      renderWeatherOverlays();
+      map.setView([28.2, -81.88], 8);
       form.requestSubmit();
     });
 
@@ -898,6 +1084,11 @@
       const clampedRel = Math.max(0, Math.min(rel, ev.durationMinutes));
       const progress =
         ev.durationMinutes > 0 ? clampedRel / ev.durationMinutes : 1;
+      const decayStartProgress = 0.7;
+      const lifeDecayRatio =
+        progress <= decayStartProgress
+          ? 1.0
+          : Math.max(0.55, 1.0 - ((progress - decayStartProgress) / (1 - decayStartProgress)) * 0.45);
       const traveledNm = ev.speedKt * (clampedRel / 60);
       const currentPos = destinationPoint(
         { lat: ev.lat, lon: ev.lon },
@@ -909,10 +1100,11 @@
         ev.headingDeg,
         ev.speedKt * (ev.durationMinutes / 60)
       );
-      const radiusNm =
+      const baseRadiusNm =
         ev.shape === "cone"
           ? ev.startRadiusNm + (ev.endRadiusNm - ev.startRadiusNm) * progress
           : ev.startRadiusNm;
+      const radiusNm = baseRadiusNm * (expired ? 0.5 : lifeDecayRatio);
       const remainingMinutes =
         rel < 0
           ? ev.durationMinutes
@@ -921,6 +1113,7 @@
       return {
         active,
         expired,
+        lifeDecayRatio,
         remainingMinutes,
         currentPos,
         endPos,
@@ -953,7 +1146,7 @@
         })
           .addTo(weatherOverlayGroup)
           .bindTooltip(
-            `${ev.id} (${ev.presetKey}, ${ev.shape}) · R=${snap.radiusNm.toFixed(
+            `${ev.id} (${ev.presetKey}, ${ev.strengthProfile}) · R=${snap.radiusNm.toFixed(
               1
             )} NM · ${snap.expired ? "Expired" : `${snap.remainingMinutes}m left`}`,
             { sticky: true }
@@ -1041,17 +1234,16 @@
             : snap.active
             ? `Active (${snap.remainingMinutes}m left)`
             : "Scheduled";
-          const radiusDesc =
-            ev.shape === "cone"
-              ? `${ev.startRadiusNm}→${snap.radiusNm.toFixed(
-                  1
-                )} NM cone (end ${ev.endRadiusNm} NM)`
-              : `${ev.startRadiusNm} NM uniform cylinder`;
+          const profileText =
+            ev.strengthProfile === "epicenter"
+              ? `Epicenter (decay ${ev.radialDecayPerNm}/NM)`
+              : "Uniform";
+          const windText = ev.useCustomWind ? `${ev.windKt}kt wind` : "preset wind";
 
           return `
             <div class="event-item">
               <div>
-                <strong>${ev.id}</strong> · <code>${ev.presetKey}</code> · ${radiusDesc}<br />
+                <strong>${ev.id}</strong> · <code>${ev.presetKey}</code> · ${profileText} · ${windText} · R=${snap.radiusNm.toFixed(1)} NM<br />
                 <span class="hint">Hdg ${ev.headingDeg}° @ ${ev.speedKt} kt · Dur ${ev.durationMinutes}m · <strong>${statusText}</strong></span>
               </div>
               <button type="button" data-remove-idx="${idx}">Remove</button>
@@ -1076,21 +1268,11 @@
       const lon = Number(e.latlng.lng.toFixed(4));
 
       if (pickMode === "origin") {
-        originPoint = {
-          code: "CUSTOM",
-          name: "Custom Origin",
-          lat,
-          lon,
-        };
+        originPoint = { code: "CUSTOM", name: "Custom Origin", lat, lon };
         originSelect.value = "CUSTOM";
         syncRouteVisualsAndMetrics();
       } else if (pickMode === "destination") {
-        destPoint = {
-          code: "CUSTOM",
-          name: "Custom Destination",
-          lat,
-          lon,
-        };
+        destPoint = { code: "CUSTOM", name: "Custom Destination", lat, lon };
         destSelect.value = "CUSTOM";
         syncRouteVisualsAndMetrics();
       } else if (pickMode === "weather") {
@@ -1104,11 +1286,24 @@
                   Math.round(startRadiusNm * 1.4 * 10) / 10
               )
             : startRadiusNm;
+        const strengthProfile =
+          evProfileSelect.value === "epicenter" ? "epicenter" : "uniform";
+        const radialDecayPerNm =
+          strengthProfile === "epicenter"
+            ? Math.max(0.01, Number(evDecayRateInput.value) || 0.05)
+            : 0;
+        const rawWind = evWindKtInput.value;
+        const useCustomWind = rawWind !== "" && Number.isFinite(Number(rawWind));
+        const windKt = useCustomWind ? Math.max(0, Number(rawWind)) : undefined;
 
         weatherEvents.push({
           id: `WX-${eventCounter++}`,
           presetKey: evPresetSelect.value,
           shape,
+          strengthProfile,
+          radialDecayPerNm,
+          useCustomWind,
+          windKt,
           lat,
           lon,
           headingDeg: 90,
@@ -1161,6 +1356,99 @@
       });
     }
 
+    function applyPilotDecision(opt, currentPos) {
+      if (!opt) return;
+      selectedOptionId = opt.id;
+
+      if (opt.kind === "hold") {
+        // Hold at current position; keep planned path
+        activeWaypoints = [
+          { lat: currentPos.lat, lon: currentPos.lon },
+          { lat: destPoint.lat, lon: destPoint.lon },
+        ];
+      } else if (Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2) {
+        activeWaypoints = opt.route_waypoints.map((p) => ({ lat: p.lat, lon: p.lon }));
+        const lastWp = activeWaypoints[activeWaypoints.length - 1];
+        if (opt.kind === "divert") {
+          destPoint = {
+            code: "DIVERT",
+            name: opt.title.replace(/^Divert to\s+/i, "Alternate "),
+            lat: lastWp.lat,
+            lon: lastWp.lon,
+          };
+          destMarker.setLatLng([destPoint.lat, destPoint.lon]);
+          destMarker.setPopupContent(`Divert Target: ${destPoint.name}`);
+        }
+      }
+
+      routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
+      pendingPrompt = null;
+      decisionPromptPanel.classList.add("hidden");
+      decisionPromptPanel.innerHTML = "";
+      updateAircraftMarkerAtTime(currentSimMinute, false);
+    }
+
+    function showDecisionPromptIfNeeded(entry, aircraftPos, fromPlayback) {
+      const sim = lastAssessment?.simulation;
+      const threshold = sim?.action_threshold ?? DEFAULT_ACTION_THRESHOLD;
+      const hazardId =
+        entry.intersecting_event_id || entry.active_zone_code || entry.risk.status;
+      const triggerKey = `${hazardId}:${entry.risk.status}`;
+
+      if (
+        entry.risk.score >= threshold &&
+        !decidedTriggerKeys.has(triggerKey) &&
+        Array.isArray(entry.risk.pilot_options) &&
+        entry.risk.pilot_options.length > 0
+      ) {
+        decidedTriggerKeys.add(triggerKey);
+        if (fromPlayback && pauseOnDecisionCheck.checked) {
+          stopPlayback();
+        }
+        pendingPrompt = {
+          triggerKey,
+          aircraftPos,
+          entry,
+        };
+
+        const optimalId = entry.risk.optimal_decision?.id || null;
+        const buttonsHtml = entry.risk.pilot_options
+          .map((opt) => {
+            const isOpt = opt.id === optimalId;
+            return `<button type="button" class="${
+              isOpt ? "selected-route-btn" : ""
+            }" data-commit-opt="${opt.id}">${opt.title}${
+              isOpt ? " (Optimal)" : ""
+            } · ${opt.resulting_battery_pct ?? "?"}% bat</button>`;
+          })
+          .join("");
+
+        decisionPromptPanel.classList.remove("hidden");
+        decisionPromptPanel.innerHTML = `
+          <div>
+            <strong>Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})</strong>
+            <span class="hint"> · Source: ${entry.weather_source}</span>
+            <div class="hint" style="margin-top:0.2rem;">${entry.risk.action}</div>
+          </div>
+          <div class="pick-row" style="margin-top:0.5rem;">${buttonsHtml}</div>
+        `;
+
+        decisionPromptPanel.querySelectorAll("[data-commit-opt]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const optId = btn.getAttribute("data-commit-opt");
+            const chosen = entry.risk.pilot_options.find((o) => o.id === optId);
+            applyPilotDecision(chosen, aircraftPos);
+            if (pauseOnDecisionCheck.checked) {
+              // Resume playback after decision if user had been playing
+              isPlaying = true;
+              playSimBtn.textContent = "Pause";
+              scheduleNextPlayStep();
+            }
+          });
+        });
+      }
+    }
+
     function renderPilotOptionsHtml(options, optimalDecision, activeOptionId) {
       if (!Array.isArray(options) || options.length === 0) return "";
       const optimalId = optimalDecision?.id || null;
@@ -1177,7 +1465,7 @@
                 <strong>${opt.title}</strong>
                 ${isOptimal ? '<span class="badge opt">OPTIMAL</span>' : ""}
                 <span class="badge ${opt.feasible ? "ok" : "warn"}">${
-                  opt.feasible ? "Battery Feasible" : "Reserve Risk"
+                  opt.feasible ? "Battery Feasible" : "Reserve/Hazard Risk"
                 }</span>
                 <div class="hint" style="margin-top:0.2rem;">${opt.detail}</div>
               </div>
@@ -1186,7 +1474,7 @@
                   ? `<button type="button" class="${
                       isSelected ? "selected-route-btn" : ""
                     }" data-select-opt="${opt.id}">${
-                      isSelected ? "Active on Map" : "Draw on Map"
+                      isSelected ? "Active on Map" : "Preview / Fly Path"
                     }</button>`
                   : ""
               }
@@ -1198,29 +1486,33 @@
       return `<div style="margin-top:0.55rem;"><strong>Pilot / Dispatcher Decision Options:</strong>${cards}</div>`;
     }
 
-    function updateAircraftMarkerAtTime(minute) {
+    function updateAircraftMarkerAtTime(minute, fromPlayback = false) {
       const sim = lastAssessment?.simulation;
       if (Array.isArray(sim?.timeline) && sim.timeline.length > 0) {
         const entry =
           sim.timeline.find((s) => s.time_minute === minute) || sim.timeline[0];
-        if (entry?.aircraft_position) {
-          aircraftMarker.setLatLng([
-            entry.aircraft_position.lat,
-            entry.aircraft_position.lon,
-          ]);
-          aircraftMarker.setTooltipContent(
-            `Aircraft T+${entry.time_minute}m (${entry.risk.status})`
-          );
+        const totalMin = Math.max(1, Number(sim.total_flight_minutes) || 1);
+        const frac = Math.min(1, Math.max(0, entry.time_minute / totalMin));
+
+        const pos =
+          activeWaypoints && activeWaypoints.length >= 2
+            ? pointAlongPolyline(activeWaypoints, frac)
+            : entry.aircraft_position || originPoint;
+
+        aircraftMarker.setLatLng([pos.lat, pos.lon]);
+        aircraftMarker.setTooltipContent(
+          `Aircraft T+${entry.time_minute}m (${entry.risk.status})`
+        );
+
+        if (minute === 0) {
+          flownTrail = [{ lat: pos.lat, lon: pos.lon }];
         } else {
-          const totalMin = Math.max(1, Number(sim.total_flight_minutes) || 1);
-          const frac = Math.min(1, Math.max(0, entry.time_minute / totalMin));
-          const lat = originPoint.lat + (destPoint.lat - originPoint.lat) * frac;
-          const lon = originPoint.lon + (destPoint.lon - originPoint.lon) * frac;
-          aircraftMarker.setLatLng([lat, lon]);
-          aircraftMarker.setTooltipContent(
-            `Aircraft T+${entry.time_minute}m (${entry.risk.status})`
-          );
+          const lastPt = flownTrail[flownTrail.length - 1];
+          if (!lastPt || lastPt.lat !== pos.lat || lastPt.lon !== pos.lon) {
+            flownTrail.push({ lat: pos.lat, lon: pos.lon });
+          }
         }
+        flownTrailLine.setLatLngs(flownTrail.map((p) => [p.lat, p.lon]));
 
         const options = entry.risk.pilot_options || [];
         const optimalId = entry.risk.optimal_decision?.id || null;
@@ -1243,7 +1535,7 @@
           (entry.intersecting_event_id
             ? ` · Event: <strong>${entry.intersecting_event_id}</strong>`
             : "") +
-          `<br /><span class="hint">${entry.risk.action}</span>` +
+          `<br /><span class="hint">Source: ${entry.weather_source} · ${entry.risk.action}</span>` +
           renderPilotOptionsHtml(
             options,
             entry.risk.optimal_decision,
@@ -1252,12 +1544,14 @@
 
         stepSummary.querySelectorAll("[data-select-opt]").forEach((btn) => {
           btn.addEventListener("click", () => {
-            selectedOptionId = btn.getAttribute("data-select-opt");
-            updateAircraftMarkerAtTime(currentSimMinute);
+            const optId = btn.getAttribute("data-select-opt");
+            const chosen = options.find((o) => o.id === optId);
+            applyPilotDecision(chosen, pos);
           });
         });
 
         refreshLiveZonesVisuals(entry.active_zone_code);
+        showDecisionPromptIfNeeded(entry, pos, fromPlayback);
       } else {
         rerouteOverlayGroup.clearLayers();
         aircraftMarker.setLatLng([originPoint.lat, originPoint.lon]);
@@ -1271,7 +1565,7 @@
     timeSlider.addEventListener("input", () => {
       stopPlayback();
       currentSimMinute = Number(timeSlider.value);
-      updateAircraftMarkerAtTime(currentSimMinute);
+      updateAircraftMarkerAtTime(currentSimMinute, false);
     });
 
     stepBackBtn.addEventListener("click", () => {
@@ -1282,7 +1576,7 @@
         currentSimMinute - step
       );
       timeSlider.value = currentSimMinute;
-      updateAircraftMarkerAtTime(currentSimMinute);
+      updateAircraftMarkerAtTime(currentSimMinute, false);
     });
 
     stepFwdBtn.addEventListener("click", () => {
@@ -1293,7 +1587,7 @@
         currentSimMinute + step
       );
       timeSlider.value = currentSimMinute;
-      updateAircraftMarkerAtTime(currentSimMinute);
+      updateAircraftMarkerAtTime(currentSimMinute, false);
     });
 
     syncRouteVisualsAndMetrics();
@@ -1303,8 +1597,7 @@
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      stopPlayback();
-      selectedOptionId = null;
+      resetBranchedFlightState();
 
       const payload = {
         aircraft_preset: document.getElementById("aircraft_preset").value,
@@ -1323,6 +1616,7 @@
       output.textContent = "Evaluating flight risk timeline...";
       briefingBtn.disabled = true;
       playSimBtn.disabled = true;
+      resetFlightBtn.disabled = true;
 
       try {
         const res = await fetch("/api/assess", {
@@ -1345,12 +1639,12 @@
           telemetryBanner.innerHTML =
             `<strong>Prototype Decision-Aid Only:</strong> Live METARs grounded via AviationWeather.gov (Ref ${data.live_meta.station} obs: <code>${data.live_meta.observedIso}</code> · ${data.live_meta.station_count} stations active). ` +
             (data.is_simulated
-              ? "<strong>Simulated moving weather cells overlaid.</strong> "
+              ? "<strong>Simulated/canned weather cells overlaid.</strong> "
               : "") +
             "Human pilot/dispatcher sign-off is always required.";
         } else {
           telemetryBanner.innerHTML =
-            `<strong>Prototype Decision-Aid Only:</strong> <strong>Simulated corridor scenario active</strong> (deterministic rules). Human pilot/dispatcher sign-off is always required.`;
+            `<strong>Prototype Decision-Aid Only:</strong> <strong>Simulated / canned corridor scenario active</strong> (deterministic rules). Human pilot/dispatcher sign-off is always required.`;
         }
 
         if (
@@ -1362,20 +1656,23 @@
           timeSlider.step = data.simulation.step_minutes || 5;
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
-          currentSimMinute = data.simulation.worst_case?.time_minute ?? 0;
-          timeSlider.value = currentSimMinute;
+          resetFlightBtn.disabled = false;
+          currentSimMinute = 0;
+          timeSlider.value = 0;
         } else {
           timeSlider.disabled = true;
           playSimBtn.disabled = true;
+          resetFlightBtn.disabled = true;
           currentSimMinute = 0;
           stepSummary.textContent =
             "Timeline unavailable—ensure server.js is restarted and running the updated build.";
         }
-        updateAircraftMarkerAtTime(currentSimMinute);
+        updateAircraftMarkerAtTime(currentSimMinute, false);
       } catch (err) {
         lastAssessment = null;
         timeSlider.disabled = true;
         playSimBtn.disabled = true;
+        resetFlightBtn.disabled = true;
         output.textContent = `Error: ${err.message}`;
       }
     });
