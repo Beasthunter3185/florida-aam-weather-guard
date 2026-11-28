@@ -1204,7 +1204,6 @@ export function computeSegmentRisk({
     activeZone,
     activeEventSnapshots,
     aircraftPos,
-    stepMinutes: safeStep,
     origin,
     destination,
     liveMetarsByStation,
