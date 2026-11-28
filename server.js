@@ -147,6 +147,7 @@ app.post("/api/assess", async (req, res) => {
         origin,
         destination,
         actionThreshold: safeActionThreshold,
+        stepMinutes: safeStepMinutes,
       });
 
       return res.json({
@@ -190,6 +191,7 @@ app.post("/api/assess", async (req, res) => {
         destination,
         liveMetarsByStation,
         actionThreshold: safeActionThreshold,
+        stepMinutes: safeStepMinutes,
       });
 
   res.json({

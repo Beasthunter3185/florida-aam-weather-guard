@@ -387,7 +387,7 @@
         <button type="button" id="playSimBtn" disabled>Play</button>
         <button type="button" id="stepBackBtn">Back</button>
         <button type="button" id="stepFwdBtn">Fwd</button>
-        <input type="range" id="timeSlider" min="0" max="0" step="5" value="0" disabled />
+        <input type="range" id="timeSlider" min="0" max="0" step="1" value="0" disabled />
         <strong id="timeReadout">T+0m</strong>
       </div>
       <div id="decisionPromptPanel" class="decision-box hidden"></div>
@@ -533,16 +533,27 @@
 
     // Interactive trajectory state ("Oregon Trail" branching)
     let activeWaypoints = [];
+    let activeRouteDecisionMinute = 0;
     let activeRouteStartMinute = 0;
     let flownTrail = [];
     let trailByMinute = new Map();
     let decidedTriggersByMinute = new Map();
     let activeDecisionTriggerKey = null;
     let pendingPrompt = null;
+    let playbackMinuteHistory = [];
 
     let effectiveTotalMinutes = 0;
     let extraFlightMinutes = 0;
     let holdMinutesAccum = 0;
+
+    function getSimulationStepMinutes() {
+      return Math.max(
+        1,
+        Number(lastAssessment?.simulation?.step_minutes) ||
+          Number(simStepSelect.value) ||
+          5
+      );
+    }
 
     function recordTrailPoint(minute, pt) {
       if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lon)) return;
@@ -556,6 +567,58 @@
         Math.max(0, (minute - activeRouteStartMinute) / routeDuration)
       );
       return pointAlongPolyline(activeWaypoints, fraction);
+    }
+
+    function interpolatePoints(start, end, fraction) {
+      return {
+        lat: Number((start.lat + (end.lat - start.lat) * fraction).toFixed(5)),
+        lon: Number((start.lon + (end.lon - start.lon) * fraction).toFixed(5)),
+      };
+    }
+
+    function pointOnRecordedTrailAtMinute(minute) {
+      const recorded = Array.from(trailByMinute.entries()).sort(
+        ([minuteA], [minuteB]) => minuteA - minuteB
+      );
+      let before = null;
+      let after = null;
+
+      for (const [recordedMinute, point] of recorded) {
+        if (recordedMinute === minute) return point;
+        if (recordedMinute < minute) {
+          before = { minute: recordedMinute, point };
+        } else {
+          after = { minute: recordedMinute, point };
+          break;
+        }
+      }
+
+      if (!before || !after) return null;
+      const fraction =
+        (minute - before.minute) / (after.minute - before.minute);
+      return interpolatePoints(before.point, after.point, fraction);
+    }
+
+    function pointOnBaseTimelineAtMinute(timeline, minute) {
+      let before = timeline[0];
+      let after = null;
+
+      for (const entry of timeline) {
+        if (entry.time_minute <= minute) {
+          before = entry;
+        } else {
+          after = entry;
+          break;
+        }
+      }
+
+      const beforePoint = before.aircraft_position || originPoint;
+      if (!after || after.time_minute === before.time_minute) return beforePoint;
+
+      const afterPoint = after.aircraft_position || beforePoint;
+      const fraction =
+        (minute - before.time_minute) / (after.time_minute - before.time_minute);
+      return interpolatePoints(beforePoint, afterPoint, fraction);
     }
 
     function computeFlownTrailUpTo(minute, step) {
@@ -682,10 +745,7 @@
           });
 
         if (options.length === 0) {
-          const holdMinutes = Math.max(
-            1,
-            Number(timeSlider.step) || Number(simStepSelect.value) || 5
-          );
+          const holdMinutes = getSimulationStepMinutes();
           options.push({
             id: "dynamic_event_hold",
             kind: "hold",
@@ -777,7 +837,15 @@
           : 1.0;
       const effGust = Math.round(baseGust * primary.snap.lifeDecayRatio * radialFactor);
       const overlapBonus = hitting.length > 1 ? 15 : 0;
-      const score = Math.min(100, Math.round(effGust * 1.85 + overlapBonus));
+      const estimatedScore = Math.min(
+        100,
+        Math.round(effGust * 1.85 + overlapBonus)
+      );
+      const matchingBaselineEvent =
+        hitting.some(({ ev }) => ev.id === baseEntry.intersecting_event_id)
+          ? Number(baseEntry.risk?.score) || 0
+          : 0;
+      const score = Math.max(estimatedScore, matchingBaselineEvent);
 
       const status =
         score > 80 ? "NO-GO / HOLD" : score > 60 ? "REROUTE / DIVERT" : "CAUTION";
@@ -957,8 +1025,10 @@
       pendingPrompt = null;
       decidedTriggersByMinute.clear();
       activeDecisionTriggerKey = null;
+      playbackMinuteHistory = [];
       trailByMinute.clear();
       selectedOptionId = null;
+      activeRouteDecisionMinute = 0;
       activeRouteStartMinute = 0;
       activeWaypoints = [
         { lat: originPoint.lat, lon: originPoint.lon },
@@ -989,7 +1059,7 @@
         return;
       }
       const maxMin = Number(timeSlider.max) || 0;
-      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+      const step = getSimulationStepMinutes();
 
       if (currentSimMinute >= maxMin) {
         stopPlayback();
@@ -1003,7 +1073,11 @@
 
       playTimerId = setTimeout(() => {
         if (!isPlaying || (pendingPrompt && pauseOnDecisionCheck.checked)) return;
+        const previousMinute = currentSimMinute;
         currentSimMinute = Math.min(maxMin, currentSimMinute + step);
+        if (currentSimMinute > previousMinute) {
+          playbackMinuteHistory.push(previousMinute);
+        }
         timeSlider.value = currentSimMinute;
         updateAircraftMarkerAtTime(currentSimMinute, true);
         if ((!pendingPrompt || !pauseOnDecisionCheck.checked) && isPlaying) {
@@ -1648,10 +1722,11 @@ function applyPilotDecision(opt, currentPos) {
       if (!opt) return;
       selectedOptionId = opt.id;
 
-      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+      const step = getSimulationStepMinutes();
       const baseTotalMin = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
       const deltaMin = Math.max(0, Number(opt.extra_minutes) || (opt.kind === "hold" ? step : 0));
 
+      activeRouteDecisionMinute = currentSimMinute;
       if (opt.kind === "hold") {
         holdMinutesAccum += deltaMin;
         activeWaypoints = [
@@ -1792,7 +1867,7 @@ function applyPilotDecision(opt, currentPos) {
     function updateAircraftMarkerAtTime(minute, fromPlayback = false) {
       const sim = lastAssessment?.simulation;
       if (Array.isArray(sim?.timeline) && sim.timeline.length > 0) {
-        const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+        const step = getSimulationStepMinutes();
         const baseTotalMin = Math.max(1, Number(sim.total_flight_minutes) || 1);
         const totalMin = Math.max(baseTotalMin, effectiveTotalMinutes || baseTotalMin);
         timeSlider.max = totalMin;
@@ -1800,24 +1875,34 @@ function applyPilotDecision(opt, currentPos) {
         // Clamp or map step to nearest timeline entry for baseline lookup, while advancing clock cleanly
         const clampedMinute = Math.min(minute, totalMin);
         const lookupMinute = Math.min(clampedMinute, baseTotalMin);
-        const entry =
-          sim.timeline.find((s) => s.time_minute === lookupMinute) ||
-          sim.timeline[sim.timeline.length - 1];
+        const entry = sim.timeline.reduce(
+          (closest, candidate) =>
+            candidate.time_minute <= lookupMinute ? candidate : closest,
+          sim.timeline[0]
+        );
 
         const recordedPos = trailByMinute.get(Number(clampedMinute));
+        const historicalPos =
+          !recordedPos && clampedMinute < activeRouteDecisionMinute
+            ? pointOnRecordedTrailAtMinute(clampedMinute) ||
+              (clampedMinute <= baseTotalMin
+                ? pointOnBaseTimelineAtMinute(sim.timeline, clampedMinute)
+                : entry.aircraft_position || originPoint)
+            : null;
         const pos = recordedPos
           ? { lat: recordedPos.lat, lon: recordedPos.lon }
-          : clampedMinute < activeRouteStartMinute
-          ? entry.aircraft_position || originPoint
-          : activeWaypoints && activeWaypoints.length >= 2
-          ? pointOnActiveRouteAtMinute(clampedMinute, totalMin)
-          : entry.aircraft_position || originPoint;
+          : historicalPos ||
+            (clampedMinute < activeRouteStartMinute
+              ? activeWaypoints[0]
+              : activeWaypoints && activeWaypoints.length >= 2
+              ? pointOnActiveRouteAtMinute(clampedMinute, totalMin)
+              : entry.aircraft_position || originPoint);
 
         pruneDecisionsAfterMinute(clampedMinute);
         if (!recordedPos) {
           recordTrailPoint(clampedMinute, pos);
         }
-        const evalEntry = evaluateDynamicStepAtMinute(
+        const dynamicEntry = evaluateDynamicStepAtMinute(
           { ...entry, time_minute: clampedMinute },
           pos,
           clampedMinute,
@@ -1826,11 +1911,22 @@ function applyPilotDecision(opt, currentPos) {
 
         aircraftMarker.setLatLng([pos.lat, pos.lon]);
         aircraftMarker.setTooltipContent(
-          `Aircraft T+${clampedMinute}m (${evalEntry.risk.status})`
+          `Aircraft T+${clampedMinute}m (${dynamicEntry.risk.status})`
         );
 
         flownTrail = computeFlownTrailUpTo(clampedMinute, step);
         flownTrailLine.setLatLngs(flownTrail.map((p) => [p.lat, p.lon]));
+        const flownDistanceNm = flownTrail.reduce(
+          (totalDistance, point, index) =>
+            index === 0
+              ? totalDistance
+              : totalDistance + distanceNmBetween(flownTrail[index - 1], point),
+          0
+        );
+        const evalEntry = {
+          ...dynamicEntry,
+          flown_nm: Number(flownDistanceNm.toFixed(1)),
+        };
 
         const options = evalEntry.risk.pilot_options || [];
         const optimalId = evalEntry.risk.optimal_decision?.id || null;
@@ -1931,6 +2027,7 @@ function applyPilotDecision(opt, currentPos) {
 
     timeSlider.addEventListener("input", () => {
       stopPlayback();
+      playbackMinuteHistory = [];
       const nextMin = Number(timeSlider.value);
       if (nextMin < currentSimMinute) {
         pruneDecisionsAfterMinute(nextMin);
@@ -1941,11 +2038,12 @@ function applyPilotDecision(opt, currentPos) {
 
     stepBackBtn.addEventListener("click", () => {
       stopPlayback();
-      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
-      currentSimMinute = Math.max(
-        Number(timeSlider.min) || 0,
-        currentSimMinute - step
-      );
+      const step = getSimulationStepMinutes();
+      const previousMinute = playbackMinuteHistory.pop();
+      currentSimMinute =
+        Number.isFinite(previousMinute) && previousMinute < currentSimMinute
+          ? previousMinute
+          : Math.max(Number(timeSlider.min) || 0, currentSimMinute - step);
       timeSlider.value = currentSimMinute;
       pruneDecisionsAfterMinute(currentSimMinute);
       updateAircraftMarkerAtTime(currentSimMinute, false);
@@ -1953,11 +2051,15 @@ function applyPilotDecision(opt, currentPos) {
 
     stepFwdBtn.addEventListener("click", () => {
       stopPlayback();
-      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+      const step = getSimulationStepMinutes();
+      const previousMinute = currentSimMinute;
       currentSimMinute = Math.min(
         Number(timeSlider.max) || 0,
         currentSimMinute + step
       );
+      if (currentSimMinute > previousMinute) {
+        playbackMinuteHistory.push(previousMinute);
+      }
       timeSlider.value = currentSimMinute;
       updateAircraftMarkerAtTime(currentSimMinute, false);
     });
@@ -2025,7 +2127,7 @@ function applyPilotDecision(opt, currentPos) {
         ) {
           timeSlider.min = 0;
           timeSlider.max = data.simulation.total_flight_minutes;
-          timeSlider.step = data.simulation.step_minutes || 5;
+          timeSlider.step = 1;
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
           resetFlightBtn.disabled = false;
