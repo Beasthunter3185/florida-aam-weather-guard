@@ -223,6 +223,19 @@
       border-radius: 8px;
       white-space: pre-line;
     }
+    .prompt-conditions {
+      padding: 0.6rem 0.75rem;
+      margin-top: 0.6rem;
+      color: #17324d;
+      background: #eef6fd;
+      border: 1px solid #c6d9eb;
+      border-radius: 8px;
+      font-size: 0.88rem;
+    }
+    .prompt-condition-values {
+      margin-top: 0.25rem;
+      line-height: 1.55;
+    }
     .option-card {
       display: grid;
       grid-template-columns: minmax(0, 1fr) max-content;
@@ -1899,6 +1912,7 @@
             aircraft_position: pos,
             intersecting_event_id: null,
             active_event_ids: [],
+            active_event_conditions: [],
             risk: {
               ...baseEntry.risk,
               event_entry_prompt: false,
@@ -1911,6 +1925,7 @@
           aircraft_position: pos,
           intersecting_event_id: null,
           active_event_ids: [],
+          active_event_conditions: [],
           weather_source: "clear-after-event",
           risk: {
             ...baseEntry.risk,
@@ -2172,6 +2187,15 @@
         aircraft_position: pos,
         intersecting_event_id: primary.ev.id,
         active_event_ids: eventIds,
+        active_event_conditions: hitting.map(
+          ({ ev, snap, distNm, radialFactor, intensity }) => ({
+            event_id: ev.id,
+            distance_nm: Number(distNm.toFixed(1)),
+            radius_nm: Number(snap.radiusNm.toFixed(1)),
+            radial_factor: Number(radialFactor.toFixed(2)),
+            intensity: Number(intensity.toFixed(2)),
+          })
+        ),
         weather_source: `event:${eventIds.join("+")} (${primary.ev.strengthProfile}, r=${radialFactor.toFixed(
           2
         )}x, step=${step}m)`,
@@ -3550,6 +3574,70 @@
           <div style="margin-top:0.5rem;">${buttonsHtml}</div>
         `;
 
+        if (isPrompt) {
+          const metrics = entry.risk?.metrics || {};
+          const formatValue = (value, digits = 1) => {
+            if (value === null || value === undefined || value === "") {
+              return "not available";
+            }
+            const numeric = Number(value);
+            return Number.isFinite(numeric)
+              ? numeric.toFixed(digits)
+              : "not available";
+          };
+          const conditionSummary = document.createElement("div");
+          conditionSummary.className = "prompt-conditions";
+          const conditionTitle = document.createElement("strong");
+          conditionTitle.textContent = "Current modeled conditions";
+          const conditionValues = document.createElement("div");
+          conditionValues.className = "prompt-condition-values";
+          conditionValues.textContent = [
+            `Wind ${formatValue(metrics.wind_kt)} kt`,
+            `Gust ${formatValue(metrics.gust_kt)} kt`,
+            `Crosswind ${formatValue(metrics.crosswind_kt)} kt`,
+            `Headwind ${formatValue(metrics.headwind_kt)} kt`,
+            `Visibility ${formatValue(metrics.vis_sm)} sm`,
+            `Ceiling ${formatValue(metrics.ceiling_ft, 0)} ft`,
+            `Battery ${formatValue(metrics.current_battery_pct)}%`,
+            `Risk ${formatValue(entry.risk.score, 0)}/100`,
+            `Threshold ${formatValue(threshold, 0)}/100`,
+          ].join(" · ");
+          conditionSummary.appendChild(conditionTitle);
+          conditionSummary.appendChild(conditionValues);
+
+          const activeConditions = Array.isArray(entry.active_event_conditions)
+            ? entry.active_event_conditions
+            : [];
+          const influenceIds =
+            entry.active_event_ids?.length > 0
+              ? entry.active_event_ids
+              : eventEntryEventIds;
+          const influenceText = document.createElement("div");
+          influenceText.className = "prompt-condition-values";
+          influenceText.textContent = activeConditions.length
+            ? `Weather cells: ${activeConditions
+                .map(
+                  (event) =>
+                    `${event.event_id} (${formatValue(
+                      event.distance_nm
+                    )} nm from center, ${formatValue(
+                      event.radius_nm
+                    )} nm radius, ${formatValue(
+                      Number(event.intensity) * 100,
+                      0
+                    )}% modeled influence)`
+                )
+                .join("; ")}`
+            : influenceIds.length
+            ? `Weather cells: ${influenceIds.join(", ")}`
+            : `Weather source: ${entry.weather_source || "not available"}`;
+          conditionSummary.appendChild(influenceText);
+          decisionPromptPanel.insertBefore(
+            conditionSummary,
+            decisionPromptPanel.children[1]
+          );
+        }
+
         decisionPromptPanel.querySelectorAll("[data-commit-opt]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const optId = btn.getAttribute("data-commit-opt");
@@ -3918,6 +4006,95 @@
       }
     });
 
+    function buildBriefingSnapshot(assessment) {
+      const currentEntry =
+        pendingPrompt?.entry ||
+        assessment.simulation?.timeline?.find(
+          (entry) => entry.time_minute === currentSimMinute
+        ) ||
+        null;
+      const risk = currentEntry?.risk || assessment.risk || {};
+      const metricFields = [
+        "wind_kt",
+        "gust_kt",
+        "crosswind_kt",
+        "headwind_kt",
+        "vis_sm",
+        "ceiling_ft",
+        "current_battery_pct",
+        "arrival_battery_pct",
+        "data_age_minutes",
+      ];
+      const compactMetrics = (metrics = {}) =>
+        Object.fromEntries(
+          metricFields.map((field) => [
+            field,
+            typeof metrics[field] === "number" &&
+            Number.isFinite(metrics[field])
+              ? metrics[field]
+              : null,
+          ])
+        );
+      const activeEvents = Array.isArray(currentEntry?.active_event_conditions)
+        ? currentEntry.active_event_conditions
+        : (currentEntry?.active_event_ids || []).map((eventId) => ({
+            event_id: eventId,
+          }));
+      const options = Array.isArray(risk.pilot_options)
+        ? risk.pilot_options.slice(0, 8).map((option) => ({
+            title: option.title,
+            feasible: option.feasible === true,
+            extra_distance_nm: option.extra_distance_nm,
+            extra_minutes: option.extra_minutes,
+            resulting_battery_pct: option.resulting_battery_pct,
+            detail: option.detail,
+          }))
+        : [];
+      return {
+        aircraft: {
+          name: assessment.aircraft?.name,
+          cruise_speed_kt: assessment.aircraft?.cruise_speed_kt,
+          battery_range_nm: assessment.aircraft?.battery_range_nm,
+          min_reserve_pct: assessment.aircraft?.min_reserve_pct,
+          max_gust_kt: assessment.aircraft?.max_gust_kt,
+          max_crosswind_kt: assessment.aircraft?.max_crosswind_kt,
+          ifr_certified: assessment.aircraft?.ifr_certified,
+        },
+        storm_label: assessment.storm_label,
+        simulation: {
+          action_threshold: assessment.simulation?.action_threshold,
+          total_flight_minutes:
+            assessment.simulation?.total_flight_minutes,
+        },
+        overall_risk: {
+          score: assessment.risk?.score,
+          status: assessment.risk?.status,
+        },
+        current_conditions: currentEntry
+          ? {
+              time_minute: currentEntry.time_minute,
+              flown_nm: currentEntry.flown_nm,
+              aircraft_heading_deg: getRouteHeadingAtPosition(
+                currentEntry.aircraft_position || originPoint
+              ),
+              aircraft_position: currentEntry.aircraft_position,
+              active_events: activeEvents,
+              weather_source: currentEntry.weather_source,
+              metrics: compactMetrics(risk.metrics),
+            }
+          : null,
+        risk: {
+          score: risk.score,
+          status: risk.status,
+          action: risk.action,
+          triggers: risk.triggers,
+          metrics: compactMetrics(risk.metrics),
+          optimal_decision: risk.optimal_decision,
+          pilot_options: options,
+        },
+      };
+    }
+
     briefingBtn.addEventListener("click", async () => {
       if (!lastAssessment) return;
 
@@ -3928,7 +4105,9 @@
         const res = await fetch("/api/briefing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ assessment: lastAssessment }),
+          body: JSON.stringify({
+            assessment: buildBriefingSnapshot(lastAssessment),
+          }),
         });
         const data = await res.json();
         if (!res.ok) {

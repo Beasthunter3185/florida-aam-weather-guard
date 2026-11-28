@@ -238,6 +238,118 @@ function isTransientCapacityError(err) {
   );
 }
 
+function briefingText(value, maxLength = 240) {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
+
+function briefingNumber(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Number(value.toFixed(2))
+    : null;
+}
+
+function compactBriefingMetrics(metrics) {
+  const fields = [
+    "wind_kt",
+    "gust_kt",
+    "crosswind_kt",
+    "headwind_kt",
+    "vis_sm",
+    "ceiling_ft",
+    "current_battery_pct",
+    "arrival_battery_pct",
+    "data_age_minutes",
+  ];
+  return Object.fromEntries(
+    fields.map((field) => [field, briefingNumber(metrics?.[field])])
+  );
+}
+
+function compactBriefingAssessment(input) {
+  const risk = input.risk || {};
+  const current = input.current_conditions || null;
+  const position = current?.aircraft_position || {};
+  const aircraft = input.aircraft || {};
+  const optimal = risk.optimal_decision || {};
+  const overallRisk = input.overall_risk || {};
+
+  return {
+    aircraft: {
+      name: briefingText(aircraft.name, 100) || "Aircraft",
+      cruise_speed_kt: briefingNumber(aircraft.cruise_speed_kt),
+      battery_range_nm: briefingNumber(aircraft.battery_range_nm),
+      min_reserve_pct: briefingNumber(aircraft.min_reserve_pct),
+      max_gust_kt: briefingNumber(aircraft.max_gust_kt),
+      max_crosswind_kt: briefingNumber(aircraft.max_crosswind_kt),
+      ifr_certified: Boolean(aircraft.ifr_certified),
+    },
+    storm_label: briefingText(input.storm_label, 120) || "weather scenario",
+    simulation: {
+      action_threshold: briefingNumber(input.simulation?.action_threshold),
+      total_flight_minutes: briefingNumber(
+        input.simulation?.total_flight_minutes
+      ),
+    },
+    overall_risk: {
+      score: briefingNumber(overallRisk.score),
+      status: briefingText(overallRisk.status, 40),
+    },
+    current_conditions: current
+      ? {
+          time_minute: briefingNumber(current.time_minute),
+          flown_nm: briefingNumber(current.flown_nm),
+          aircraft_heading_deg: briefingNumber(
+            current.aircraft_heading_deg
+          ),
+          aircraft_position: {
+            lat: briefingNumber(position.lat),
+            lon: briefingNumber(position.lon),
+          },
+          active_events: Array.isArray(current.active_events)
+            ? current.active_events.slice(0, 8).map((event) => ({
+                event_id: briefingText(event?.event_id, 80),
+                distance_nm: briefingNumber(event?.distance_nm),
+                radius_nm: briefingNumber(event?.radius_nm),
+                intensity: briefingNumber(event?.intensity),
+              }))
+            : [],
+          weather_source: briefingText(current.weather_source, 200),
+          metrics: compactBriefingMetrics(current.metrics),
+        }
+      : null,
+    risk: {
+      score: briefingNumber(risk.score),
+      status: briefingText(risk.status, 40),
+      action: briefingText(risk.action, 500),
+      triggers: Array.isArray(risk.triggers)
+        ? risk.triggers
+            .slice(0, 8)
+            .map((trigger) => briefingText(trigger, 120))
+        : [],
+      metrics: compactBriefingMetrics(risk.metrics),
+      optimal_decision: optimal.title
+        ? {
+            title: briefingText(optimal.title, 120),
+            kind: briefingText(optimal.kind, 40),
+            reason: briefingText(optimal.reason, 240),
+          }
+        : null,
+      pilot_options: Array.isArray(risk.pilot_options)
+        ? risk.pilot_options.slice(0, 8).map((option) => ({
+            title: briefingText(option?.title, 120),
+            feasible: option?.feasible === true,
+            extra_distance_nm: briefingNumber(option?.extra_distance_nm),
+            extra_minutes: briefingNumber(option?.extra_minutes),
+            resulting_battery_pct: briefingNumber(
+              option?.resulting_battery_pct
+            ),
+            detail: briefingText(option?.detail, 240),
+          }))
+        : [],
+    },
+  };
+}
+
 function buildFallbackBriefing(assessment) {
   const { aircraft, risk, storm_label } = assessment;
   const triggersText =
@@ -247,20 +359,41 @@ function buildFallbackBriefing(assessment) {
   const optimalText = risk.optimal_decision
     ? ` Optimal choice: ${risk.optimal_decision.title} (${risk.optimal_decision.reason}).`
     : "";
+  const current = assessment.current_conditions;
+  const metrics = current?.metrics || risk.metrics;
+  const currentText = current
+    ? ` At T+${current.time_minute ?? "?"}m, modeled conditions are wind ${metrics.wind_kt ?? "unavailable"} kt, gust ${metrics.gust_kt ?? "unavailable"} kt, crosswind ${metrics.crosswind_kt ?? "unavailable"} kt, visibility ${metrics.vis_sm ?? "unavailable"} sm, ceiling ${metrics.ceiling_ft ?? "unavailable"} ft, and battery ${metrics.current_battery_pct ?? "unavailable"}%.`
+    : "";
+  const eventsText =
+    current?.active_events?.length > 0
+      ? ` Active modeled cells: ${current.active_events
+          .map(
+            (event) =>
+              `${event.event_id} (${event.distance_nm ?? "?"} nm from center)`
+          )
+          .join(", ")}.`
+      : "";
+  const overallText =
+    assessment.overall_risk?.score !== null &&
+    assessment.overall_risk?.score !== undefined
+      ? ` Overall worst-case flight risk is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}).`
+      : "";
 
   return (
-    `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}". ` +
+    `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
+    `${currentText}${eventsText}${overallText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
 }
 
 app.post("/api/briefing", async (req, res) => {
-  const assessment = req.body?.assessment;
-  if (!assessment?.risk) {
+  const input = req.body?.assessment;
+  if (!input?.risk || typeof input.risk !== "object") {
     return res.status(400).json({ error: "Missing assessment payload." });
   }
 
+  const assessment = compactBriefingAssessment(input);
   const fallbackBriefing = buildFallbackBriefing(assessment);
   const apiKey = normalizeApiKey(process.env.GEMINI_API_KEY);
 
@@ -274,7 +407,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Do NOT recalculate or alter any numbers or risk statuses; explain the risk, compare the optimal reroute/skirt or diversion choice given extra distance/time/battery reserve, and remind the pilot that human approval is required.",
+    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize the current_conditions snapshot when present: summarize the wind, gust, crosswind, visibility, ceiling, battery, and active weather-cell influences affecting the aircraft now. Then explain the current risk and compare feasible route or diversion choices using their extra distance/time and resulting battery. Distinguish current risk from overall worst-case risk, and remind the pilot that human approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 
