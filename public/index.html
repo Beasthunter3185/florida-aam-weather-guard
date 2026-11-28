@@ -10,6 +10,17 @@
     crossorigin=""
   />
   <style>
+    :root {
+      color-scheme: light;
+      --ocean-900: #123b62;
+      --ocean-800: #164f7a;
+      --ocean-700: #1769a6;
+      --ocean-600: #2585c2;
+      --sky-100: #eaf5ff;
+      --sky-200: #d7eaff;
+      --sky-300: #bad8f2;
+      --ink: #17324d;
+    }
     * { box-sizing: border-box; }
     body {
       font-family: system-ui, sans-serif;
@@ -17,7 +28,8 @@
       margin: 1.5rem auto 2.5rem;
       padding: 0 1rem;
       line-height: 1.45;
-      color: #111827;
+      color: var(--ink);
+      background: linear-gradient(180deg, #f3f9ff 0, #ffffff 360px);
     }
     .top-banner {
       display: flex;
@@ -25,6 +37,22 @@
       align-items: flex-start;
       flex-wrap: wrap;
       gap: 0.75rem;
+      padding: 1rem 1.1rem;
+      color: #ffffff;
+      background: linear-gradient(115deg, var(--ocean-900), var(--ocean-700));
+      border: 1px solid #0e4b79;
+      border-radius: 14px;
+      box-shadow: 0 8px 22px rgba(18, 59, 98, 0.16);
+    }
+    .top-banner p { color: #e3f2ff; }
+    .top-banner .pick-row { justify-content: flex-end; }
+    .top-banner button {
+      color: var(--ocean-900);
+      background: #ffffff;
+      border-color: #b7daf5;
+    }
+    .top-banner button:hover:not(:disabled) {
+      background: #e7f4ff;
     }
     .disclaimer-bar {
       background: #fefce8;
@@ -45,22 +73,46 @@
       margin-top: 0.25rem;
       max-width: 100%;
     }
-    select, input[type="number"] {
+    select, input {
       width: 100%;
+      color: var(--ink);
+      background: #ffffff;
+      border: 1px solid #b8cde0;
+      border-radius: 6px;
+    }
+    select:focus, input:focus, button:focus-visible {
+      outline: 3px solid rgba(37, 133, 194, 0.3);
+      outline-offset: 1px;
+      border-color: var(--ocean-600);
     }
     button {
       margin-top: 0.65rem;
       margin-right: 0.45rem;
       cursor: pointer;
       font-weight: 600;
+      color: var(--ocean-900);
+      background: #e7f2fc;
+      border: 1px solid #b8d2ea;
+      border-radius: 7px;
+      transition: background-color 120ms ease, transform 120ms ease,
+        box-shadow 120ms ease;
+    }
+    button:hover:not(:disabled) {
+      background: #d5eaff;
+      box-shadow: 0 2px 7px rgba(18, 59, 98, 0.12);
+      transform: translateY(-1px);
+    }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.58;
     }
     button.active-pick {
-      outline: 2px solid #1d4ed8;
-      background: #dbeafe;
+      outline: 2px solid var(--ocean-600);
+      background: var(--sky-200);
     }
     button.selected-route-btn {
-      outline: 2px solid #0f766e;
-      background: #ccfbf1;
+      outline: 2px solid var(--ocean-700);
+      background: #cce8ff;
     }
     .grid-2 {
       display: grid;
@@ -73,16 +125,17 @@
       gap: 0.6rem 0.9rem;
     }
     .panel {
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #c6d9eb;
+      border-radius: 11px;
       padding: 0.9rem 1rem;
       margin-top: 1rem;
+      box-shadow: 0 4px 14px rgba(18, 59, 98, 0.06);
     }
     .decision-box {
-      background: #fffbeb;
-      border: 2px solid #f59e0b;
-      border-radius: 8px;
+      background: #eef7ff;
+      border: 2px solid #5aa4dc;
+      border-radius: 10px;
       padding: 0.85rem 1rem;
       margin-top: 0.7rem;
     }
@@ -115,12 +168,14 @@
       color: #4b5563;
       margin-top: 0.25rem;
     }
+    .top-banner .hint { color: #dcefff; }
     #map {
       height: 450px;
       width: 100%;
       margin-top: 1rem;
-      border-radius: 8px;
-      border: 1px solid #cbd5e1;
+      border-radius: 11px;
+      border: 1px solid #b8d2ea;
+      box-shadow: 0 4px 14px rgba(18, 59, 98, 0.08);
     }
     .event-list {
       margin-top: 0.65rem;
@@ -151,28 +206,41 @@
       width: auto;
     }
     .step-summary {
-      background: #f1f5f9;
-      border-radius: 6px;
+      background: #eef6fd;
+      border: 1px solid #d5e5f4;
+      border-radius: 8px;
       padding: 0.75rem 0.9rem;
       margin-top: 0.6rem;
       font-size: 0.92rem;
     }
     .option-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: center;
+      gap: 0.65rem 1rem;
       background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
+      border: 1px solid #c9dced;
+      border-radius: 8px;
       padding: 0.55rem 0.75rem;
       margin-top: 0.45rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 0.5rem;
+    }
+    .option-copy {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .option-copy strong {
+      overflow-wrap: anywhere;
+    }
+    .option-card > button {
+      justify-self: end;
+      white-space: nowrap;
+      margin: 0;
     }
     .option-card.optimal {
-      border-color: #0f766e;
-      background: #f0fdfa;
+      border-color: #5aa4dc;
+      background: #f0f8ff;
     }
+    .option-card.optimal > button { background: #d9edff; }
     .badge {
       display: inline-block;
       font-size: 0.75rem;
@@ -183,9 +251,42 @@
       color: #1e293b;
       margin-left: 0.35rem;
     }
-    .badge.opt { background: #0f766e; color: #ffffff; }
+    .badge.opt { background: var(--ocean-700); color: #ffffff; }
     .badge.ok { background: #dcfce7; color: #166534; }
     .badge.warn { background: #fee2e2; color: #991b1b; }
+    .hover-help-tooltip {
+      position: fixed;
+      z-index: 10000;
+      width: max-content;
+      max-width: min(360px, calc(100vw - 20px));
+      padding: 0.55rem 0.7rem;
+      color: #f8fbff;
+      background: #123b62;
+      border: 1px solid #75b7e7;
+      border-radius: 7px;
+      box-shadow: 0 6px 20px rgba(10, 35, 58, 0.24);
+      font-size: 0.82rem;
+      line-height: 1.4;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 120ms ease;
+    }
+    .hover-help-tooltip.visible {
+      opacity: 1;
+      visibility: visible;
+    }
+    @media (max-width: 540px) {
+      body { margin-top: 0.75rem; }
+      .top-banner { padding: 0.85rem; }
+      .top-banner .pick-row { justify-content: flex-start; }
+      .option-card {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.45rem;
+        padding: 0.5rem;
+      }
+      .option-card > button { font-size: 0.82rem; }
+    }
     pre {
       background: #f4f4f6;
       padding: 1rem;
@@ -346,7 +447,7 @@
         </div>
 
         <div class="grid-3">
-          <label>
+          <label data-help-tooltip="Choose the modeled storm-cell preset. The preset supplies its default wind, gust, visibility, and weather profile.">
             Event Preset
             <select id="ev_preset">
               <option value="small">Small: Sea-Breeze Gusts</option>
@@ -355,7 +456,7 @@
             </select>
           </label>
 
-          <label>
+          <label data-help-tooltip="Uniform strength stays consistent across the cell. Epicenter Falloff weakens modeled conditions with distance from the center.">
             Radial Strength Profile
             <select id="ev_profile">
               <option value="uniform" selected>Uniform Across Cell</option>
@@ -363,17 +464,17 @@
             </select>
           </label>
 
-          <label>
+          <label data-help-tooltip="Controls how quickly epicenter strength decreases per nautical mile. It has no effect with the Uniform profile.">
             Distance Decay Rate (/ NM)
             <input type="number" id="ev_decay_rate" value="0" min="0" max="0.25" step="0.01" />
           </label>
 
-          <label>
+          <label data-help-tooltip="Optionally override the preset's modeled wind speed. Leave blank to use the preset value.">
             Custom Wind / Center Speed (kt)
             <input type="number" id="ev_wind_kt" placeholder="Auto from preset" min="0" max="90" step="1" />
           </label>
 
-          <label>
+          <label data-help-tooltip="Cylinder keeps the cell at one radius. Cone changes the radius from its start value toward the end value over the event duration.">
             Radius Behavior
             <select id="ev_shape">
               <option value="cylinder" selected>Uniform Radius (2D Cylinder)</option>
@@ -381,7 +482,7 @@
             </select>
           </label>
 
-          <label>
+          <label data-help-tooltip="Sets how often the simulation samples conditions. Wider intervals run with fewer steps but may miss short-lived modeled peaks.">
             Time Step Interval
             <select id="sim_step_minutes">
               <option value="1" selected>1 Minute Steps</option>
@@ -400,25 +501,25 @@
         </div>
 
         <div class="grid-3">
-          <label>
+          <label data-help-tooltip="How long the modeled weather event remains active after it starts.">
             Duration (min)
             <input type="number" id="ev_duration" value="30" min="5" max="180" step="5" />
           </label>
 
-          <label>
+          <label data-help-tooltip="The event's radius at its start time. For a cylinder, this is its radius throughout.">
             Start Radius (NM)
             <input type="number" id="ev_start_radius" value="8" min="1" max="40" step="1" />
           </label>
 
-          <label>
+          <label data-help-tooltip="The event's radius at the end of its duration when Cone is selected. It is ignored for a cylinder.">
             End Radius (NM, for Cone)
             <input type="number" id="ev_end_radius" value="8" min="1" max="50" step="1" />
           </label>
         </div>
 
         <div class="pick-row">
-          <button type="button" id="placeEventBtn">Place Weather Event on Map</button>
-          <button type="button" id="clearEventsBtn">Clear Events</button>
+          <button type="button" id="placeEventBtn" data-help-tooltip="Start placing the selected event by clicking the map. Drag its endpoint to adjust the modeled heading and speed.">Place Weather Event on Map</button>
+          <button type="button" id="clearEventsBtn" data-help-tooltip="Remove all custom weather events from the map and event list.">Clear Events</button>
         </div>
       </div>
 
@@ -595,6 +696,120 @@
     const output = document.getElementById("output");
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
+    const hoverHelpTooltip = document.createElement("div");
+    hoverHelpTooltip.id = "hoverHelpTooltip";
+    hoverHelpTooltip.className = "hover-help-tooltip";
+    hoverHelpTooltip.setAttribute("role", "tooltip");
+    hoverHelpTooltip.setAttribute("aria-hidden", "true");
+    document.body.appendChild(hoverHelpTooltip);
+
+    let hoverHelpTimer = null;
+    let hoverHelpTarget = null;
+    let hoverHelpControl = null;
+    let previousHelpDescription = null;
+    const hideHoverHelp = () => {
+      clearTimeout(hoverHelpTimer);
+      hoverHelpTimer = null;
+      if (hoverHelpControl) {
+        if (previousHelpDescription === null) {
+          hoverHelpControl.removeAttribute("aria-describedby");
+        } else {
+          hoverHelpControl.setAttribute(
+            "aria-describedby",
+            previousHelpDescription
+          );
+        }
+      }
+      hoverHelpControl = null;
+      previousHelpDescription = null;
+      hoverHelpTarget = null;
+      hoverHelpTooltip.classList.remove("visible");
+      hoverHelpTooltip.setAttribute("aria-hidden", "true");
+    };
+    const positionHoverHelp = (target) => {
+      const targetRect = target.getBoundingClientRect();
+      const tooltipWidth = hoverHelpTooltip.offsetWidth;
+      const tooltipHeight = hoverHelpTooltip.offsetHeight;
+      const left = Math.max(
+        10,
+        Math.min(
+          window.innerWidth - tooltipWidth - 10,
+          targetRect.left + (targetRect.width - tooltipWidth) / 2
+        )
+      );
+      const below = targetRect.bottom + 8;
+      const top =
+        below + tooltipHeight <= window.innerHeight - 8
+          ? below
+          : Math.max(8, targetRect.top - tooltipHeight - 8);
+      hoverHelpTooltip.style.left = `${left}px`;
+      hoverHelpTooltip.style.top = `${top}px`;
+    };
+    const scheduleHoverHelp = (target) => {
+      if (!target || target === hoverHelpTarget) return;
+      hideHoverHelp();
+      hoverHelpTarget = target;
+      hoverHelpTimer = window.setTimeout(() => {
+        if (hoverHelpTarget !== target) return;
+        hoverHelpTooltip.textContent = target.dataset.helpTooltip;
+        hoverHelpTooltip.setAttribute("aria-hidden", "false");
+        hoverHelpTooltip.classList.add("visible");
+        hoverHelpControl =
+          target.querySelector("input, select, textarea, button") || target;
+        previousHelpDescription =
+          hoverHelpControl.getAttribute("aria-describedby");
+        const descriptions = (previousHelpDescription || "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .filter((description) => description !== hoverHelpTooltip.id);
+        hoverHelpControl.setAttribute(
+          "aria-describedby",
+          [...descriptions, hoverHelpTooltip.id].join(" ")
+        );
+        positionHoverHelp(target);
+        hoverHelpTimer = null;
+      }, 900);
+    };
+    const getHoverHelpTarget = (eventTarget) =>
+      eventTarget instanceof Element
+        ? eventTarget.closest("[data-help-tooltip]")
+        : null;
+    const updateHoverHelpPosition = () => {
+      if (!hoverHelpTarget || hoverHelpTimer) return;
+      const rect = hoverHelpTarget.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        hideHoverHelp();
+        return;
+      }
+      positionHoverHelp(hoverHelpTarget);
+    };
+
+    document.addEventListener("pointerover", (event) => {
+      const target = getHoverHelpTarget(event.target);
+      if (!target || target.contains(event.relatedTarget)) return;
+      scheduleHoverHelp(target);
+    });
+    document.addEventListener("pointerout", (event) => {
+      if (
+        hoverHelpTarget?.contains(event.target) &&
+        !hoverHelpTarget.contains(event.relatedTarget)
+      ) {
+        hideHoverHelp();
+      }
+    });
+    document.addEventListener("focusin", (event) => {
+      scheduleHoverHelp(getHoverHelpTarget(event.target));
+    });
+    document.addEventListener("focusout", (event) => {
+      if (
+        hoverHelpTarget?.contains(event.target) &&
+        !hoverHelpTarget.contains(event.relatedTarget)
+      ) {
+        hideHoverHelp();
+      }
+    });
+    window.addEventListener("scroll", updateHoverHelpPosition, true);
+    window.addEventListener("resize", updateHoverHelpPosition);
 
     function syncCustomAircraftForm() {
       const isCustom = aircraftPresetSelect.value === "custom";
@@ -3260,7 +3475,7 @@
                 : "battery unknown";
             return `
               <div class="option-card ${isOpt ? "optimal" : ""}">
-                <div>
+                  <div class="option-copy">
                   <strong>${opt.title}</strong>
                   ${isOpt ? '<span class="badge opt">OPTIMAL</span>' : ""}
                   <span class="badge ${
