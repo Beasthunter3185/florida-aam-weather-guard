@@ -22,6 +22,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const port = process.env.PORT || 8080;
+const host = process.env.HOST || "127.0.0.1";
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -349,6 +350,6 @@ app.post("/api/briefing", async (req, res) => {
   });
 });
 
-app.listen(port, "127.0.0.1", () => {
-  console.log(`Florida AAM Weather Guard running at http://127.0.0.1:${port}`);
+app.listen(port, host, () => {
+  console.log(`Florida AAM Weather Guard running at http://${host}:${port}`);
 });

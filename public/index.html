@@ -556,6 +556,7 @@
     const threeCellDemoBtn = document.getElementById("threeCellDemoBtn");
     const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
+    const LIVE_METAR_CACHE_TTL_MS = 5 * 60 * 1000;
     const actionThresholdInput = document.getElementById("action_threshold");
     const stationSelect = document.getElementById("station");
     const originSelect = document.getElementById("origin_preset");
@@ -678,6 +679,7 @@
 
     let lastAssessment = null;
     let liveMetarsByStation = null;
+    let liveMetarsFetchedAt = 0;
     let pickMode = null;
     let currentSimMinute = 0;
     let flightHasStarted = false;
@@ -912,6 +914,7 @@
           flownNm * (cruiseSpeedKt / effectiveGroundspeed);
         const baseBatteryPct =
           100 * (1 - flownDistanceEquivalent / rangeNm);
+        // Detours are in flown distance; only stationary holds need this time penalty.
         const airborneAddedMinutes = airborneHoldMinutesAccum;
         const extraBurnPct =
           airborneAddedMinutes *
@@ -2090,12 +2093,20 @@
       const usesLive = mode === "live" || mode === "hybrid";
       stationSelect.disabled = !usesLive;
 
-      if (usesLive && !liveMetarsByStation) {
+      if (
+        usesLive &&
+        (!liveMetarsByStation ||
+          Date.now() - liveMetarsFetchedAt >= LIVE_METAR_CACHE_TTL_MS)
+      ) {
         try {
           const resp = await fetch("/api/live-zones");
+          const payload = resp.ok ? await resp.json() : null;
+          if (stormSelect.value !== mode) {
+            return refreshLiveZonesVisuals(activeZoneCode);
+          }
           if (resp.ok) {
-            const payload = await resp.json();
             liveMetarsByStation = payload.metars || {};
+            liveMetarsFetchedAt = Date.now();
           }
         } catch (_) {}
       }
@@ -2116,6 +2127,8 @@
 
     stormSelect.addEventListener("change", () => {
       stopPlayback();
+      liveMetarsByStation = null;
+      liveMetarsFetchedAt = 0;
       const activeZone =
         lastAssessment?.simulation?.timeline?.find(
           (s) => s.time_minute === currentSimMinute
