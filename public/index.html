@@ -802,6 +802,10 @@
     }
 
     function resetBranchedFlightState() {
+      extraFlightMinutes = 0;
+      holdMinutesAccum = 0;
+      effectiveTotalMinutes = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
+      timeSlider.max = effectiveTotalMinutes;
       stopPlayback();
       pendingPrompt = null;
       decidedTriggerKeys.clear();
