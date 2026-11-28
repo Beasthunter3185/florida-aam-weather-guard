@@ -13,7 +13,7 @@
     * { box-sizing: border-box; }
     body {
       font-family: system-ui, sans-serif;
-      max-width: 1000px;
+      max-width: 1020px;
       margin: 2rem auto;
       padding: 0 1rem;
       line-height: 1.45;
@@ -88,7 +88,7 @@
       margin-top: 0.25rem;
     }
     #map {
-      height: 410px;
+      height: 430px;
       width: 100%;
       margin-top: 1rem;
       border-radius: 8px;
@@ -114,12 +114,12 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.75rem;
+      gap: 0.65rem;
       margin-top: 0.5rem;
     }
     .sim-bar input[type="range"] {
       flex: 1;
-      min-width: 180px;
+      min-width: 170px;
       width: auto;
     }
     .step-summary {
@@ -144,7 +144,7 @@
 </head>
 <body>
   <h1>Florida AAM Weather Risk Guard</h1>
-  <p>Deterministic time-stepped flight-risk simulation for Advanced Air Mobility corridors.</p>
+  <p>Flight-planning &amp; time-stepped risk simulation across Florida corridors.</p>
 
   <form id="assessForm">
     <div class="grid-2">
@@ -159,10 +159,11 @@
       </label>
 
       <label>
-        Baseline Mode (Live vs. Calm Corridor)
+        Simulation / Live Mode
         <select id="storm_preset">
-          <option value="live">Live METAR Baseline</option>
-          <option value="medium" selected>Simulated Corridor (Calm Baseline + Events)</option>
+          <option value="live" selected>Live Corridor Zones (Florida METARs)</option>
+          <option value="hybrid">Hybrid: Live Zones + Custom Weather Events</option>
+          <option value="calm">Calm Baseline + Custom Weather Events</option>
         </select>
       </label>
     </div>
@@ -175,7 +176,12 @@
           <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
           <option value="KMCO">Orlando International (KMCO)</option>
           <option value="KDAB">Daytona Beach International (KDAB)</option>
-          <option value="KCOF">Patrick / Space Coast Corridor (KCOF)</option>
+          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
+          <option value="KRSW">Fort Myers / Southwest FL (KRSW)</option>
+          <option value="KPBI">West Palm Beach (KPBI)</option>
+          <option value="KFLL">Fort Lauderdale (KFLL)</option>
+          <option value="KMIA">Miami International (KMIA)</option>
+          <option value="KJAX">Jacksonville International (KJAX)</option>
           <option value="CUSTOM">Custom Map Pin</option>
         </select>
         <div class="pick-row">
@@ -191,7 +197,12 @@
           <option value="KLAL">Lakeland Linder / SunTrax Hub (KLAL)</option>
           <option value="KMCO" selected>Orlando International (KMCO)</option>
           <option value="KDAB">Daytona Beach International (KDAB)</option>
-          <option value="KCOF">Patrick / Space Coast Corridor (KCOF)</option>
+          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
+          <option value="KRSW">Fort Myers / Southwest FL (KRSW)</option>
+          <option value="KPBI">West Palm Beach (KPBI)</option>
+          <option value="KFLL">Fort Lauderdale (KFLL)</option>
+          <option value="KMIA">Miami International (KMIA)</option>
+          <option value="KJAX">Jacksonville International (KJAX)</option>
           <option value="CUSTOM">Custom Map Pin</option>
         </select>
         <div class="pick-row">
@@ -209,7 +220,7 @@
 
       <div id="weatherBuilderBody">
         <div class="hint">
-          Click <strong>Place Weather Event</strong>, then click on the map to drop a cell. Drag the hollow track handle to set heading and speed over its duration. <strong>Cylinder</strong> keeps radius uniform; <strong>Cone</strong> defaults to expanding slightly as it moves. Preset strength stays fixed while active and expires after duration.
+          Place custom weather cells for unforecasted or pop-up variables (used in <strong>Hybrid</strong> and <strong>Calm + Events</strong> modes). Drag the hollow handle to orient heading and travel distance over duration.
         </div>
 
         <div class="grid-3">
@@ -246,8 +257,11 @@
           </label>
 
           <label>
-            Sim Step (min)
-            <input type="number" id="sim_step_minutes" value="5" min="5" max="15" step="5" />
+            Time Step Interval
+            <select id="sim_step_minutes">
+              <option value="1">1 Minute Steps</option>
+              <option value="5" selected>5 Minute Steps</option>
+            </select>
           </label>
         </div>
 
@@ -265,26 +279,36 @@
     <div id="map" aria-label="Florida AAM corridor map"></div>
 
     <div class="panel">
-      <strong>5-Minute Flight Timeline Scrubber</strong>
+      <strong>Flight Timeline Scrubber &amp; Risk-Paced Playback</strong>
+      <div class="hint">
+        Playback moves faster at low risk (~0.25s per step at 0 risk) and slows down as risk rises (~1.20s per step at 100 risk).
+      </div>
       <div class="sim-bar">
-        <button type="button" id="prevStepBtn">-5m</button>
-        <button type="button" id="nextStepBtn">+5m</button>
+        <button type="button" id="playSimBtn" disabled>Play</button>
+        <button type="button" id="stepBackBtn">Back</button>
+        <button type="button" id="stepFwdBtn">Fwd</button>
         <input type="range" id="timeSlider" min="0" max="0" step="5" value="0" disabled />
         <strong id="timeReadout">T+0m</strong>
       </div>
       <div id="stepSummary" class="step-summary">
-        Run <strong>Evaluate Flight Risk</strong> to step through 5-minute flight timestamps.
+        Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps.
       </div>
     </div>
 
     <div class="grid-3">
       <label>
-        Florida Weather Station (for Live METAR)
+        Reference Florida Weather Station
         <select id="station">
           <option value="KLAL" selected>Lakeland Linder / SunTrax Hub (KLAL)</option>
           <option value="KTPA">Tampa International (KTPA)</option>
           <option value="KMCO">Orlando International (KMCO)</option>
           <option value="KDAB">Daytona Beach International (KDAB)</option>
+          <option value="KMLB">Melbourne / Space Coast (KMLB)</option>
+          <option value="KRSW">Fort Myers / Southwest FL (KRSW)</option>
+          <option value="KPBI">West Palm Beach (KPBI)</option>
+          <option value="KFLL">Fort Lauderdale (KFLL)</option>
+          <option value="KMIA">Miami International (KMIA)</option>
+          <option value="KJAX">Jacksonville International (KJAX)</option>
         </select>
       </label>
 
@@ -310,7 +334,7 @@
     <button type="button" id="briefingBtn" disabled>Generate Plain-English Briefing</button>
   </form>
 
-  <h2>Result (Worst-Case & Full Simulation Payload)</h2>
+  <h2>Result (Worst-Case &amp; Full Simulation Payload)</h2>
   <pre id="output">Submit the form to run an assessment.</pre>
 
   <h2>Plain-English Briefing</h2>
@@ -326,14 +350,25 @@
       KLAL: { name: "Lakeland Linder / SunTrax Hub (KLAL)", lat: 27.9889, lon: -82.0186 },
       KMCO: { name: "Orlando International (KMCO)", lat: 28.4312, lon: -81.3081 },
       KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581 },
-      KCOF: { name: "Patrick / Space Coast Corridor (KCOF)", lat: 28.2349, lon: -80.6101 },
+      KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458 },
+      KRSW: { name: "Fort Myers / Southwest FL (KRSW)", lat: 26.5362, lon: -81.7552 },
+      KPBI: { name: "West Palm Beach (KPBI)", lat: 26.6832, lon: -80.0956 },
+      KFLL: { name: "Fort Lauderdale (KFLL)", lat: 26.0726, lon: -80.1527 },
+      KMIA: { name: "Miami International (KMIA)", lat: 25.7959, lon: -80.287 },
+      KJAX: { name: "Jacksonville International (KJAX)", lat: 30.4941, lon: -81.6879 },
     };
 
-    const STATION_COORDS = {
-      KLAL: { name: "Lakeland Linder / SunTrax Hub (KLAL)", lat: 27.9889, lon: -82.0186 },
-      KTPA: { name: "Tampa International (KTPA)", lat: 27.9755, lon: -82.5332 },
-      KMCO: { name: "Orlando International (KMCO)", lat: 28.4312, lon: -81.3081 },
-      KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581 },
+    const STATION_ZONES = {
+      KLAL: { name: "Lakeland Linder / SunTrax Hub (KLAL)", lat: 27.9889, lon: -82.0186, zoneRadiusNm: 22 },
+      KTPA: { name: "Tampa International (KTPA)", lat: 27.9755, lon: -82.5332, zoneRadiusNm: 24 },
+      KMCO: { name: "Orlando International (KMCO)", lat: 28.4312, lon: -81.3081, zoneRadiusNm: 24 },
+      KDAB: { name: "Daytona Beach International (KDAB)", lat: 29.1799, lon: -81.0581, zoneRadiusNm: 22 },
+      KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458, zoneRadiusNm: 22 },
+      KRSW: { name: "Fort Myers / Southwest FL (KRSW)", lat: 26.5362, lon: -81.7552, zoneRadiusNm: 24 },
+      KPBI: { name: "West Palm Beach (KPBI)", lat: 26.6832, lon: -80.0956, zoneRadiusNm: 22 },
+      KFLL: { name: "Fort Lauderdale (KFLL)", lat: 26.0726, lon: -80.1527, zoneRadiusNm: 22 },
+      KMIA: { name: "Miami International (KMIA)", lat: 25.7959, lon: -80.287, zoneRadiusNm: 24 },
+      KJAX: { name: "Jacksonville International (KJAX)", lat: 30.4941, lon: -81.6879, zoneRadiusNm: 25 },
     };
 
     const EVENT_COLORS = {
@@ -364,11 +399,12 @@
     const evDurationInput = document.getElementById("ev_duration");
     const evStartRadiusInput = document.getElementById("ev_start_radius");
     const evEndRadiusInput = document.getElementById("ev_end_radius");
-    const simStepInput = document.getElementById("sim_step_minutes");
+    const simStepSelect = document.getElementById("sim_step_minutes");
     const eventListEl = document.getElementById("eventList");
+    const playSimBtn = document.getElementById("playSimBtn");
+    const stepBackBtn = document.getElementById("stepBackBtn");
+    const stepFwdBtn = document.getElementById("stepFwdBtn");
     const timeSlider = document.getElementById("timeSlider");
-    const prevStepBtn = document.getElementById("prevStepBtn");
-    const nextStepBtn = document.getElementById("nextStepBtn");
     const timeReadout = document.getElementById("timeReadout");
     const stepSummary = document.getElementById("stepSummary");
     const output = document.getElementById("output");
@@ -376,42 +412,50 @@
     const briefingOutput = document.getElementById("briefingOutput");
 
     let lastAssessment = null;
+    let liveMetarsByStation = null;
     let pickMode = null;
     let currentSimMinute = 0;
+    let isPlaying = false;
+    let playTimerId = null;
 
     let originPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
     let destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
     let weatherEvents = [];
     let eventCounter = 1;
 
-    const map = L.map("map").setView([28.35, -81.55], 8);
+    const map = L.map("map").setView([27.95, -81.45], 7);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
       attribution: "&copy; OpenStreetMap contributors",
     }).addTo(map);
 
-    Object.entries(STATION_COORDS).forEach(([code, st]) => {
+    const stationZoneGroup = L.layerGroup().addTo(map);
+    const stationZoneCircles = {};
+
+    Object.entries(STATION_ZONES).forEach(([code, st]) => {
+      const circle = L.circle([st.lat, st.lon], {
+        radius: st.zoneRadiusNm * 1852,
+        color: "#64748b",
+        weight: 1.5,
+        dashArray: "4, 4",
+        fillColor: "#94a3b8",
+        fillOpacity: 0.08,
+      })
+        .addTo(stationZoneGroup)
+        .bindTooltip(`${code} Zone (${st.zoneRadiusNm} NM)`, { direction: "top" });
+
       L.circleMarker([st.lat, st.lon], {
         radius: 5,
-        color: "#64748b",
-        fillColor: "#94a3b8",
-        fillOpacity: 0.45,
-        weight: 1,
+        color: "#334155",
+        fillColor: "#f59e0b",
+        fillOpacity: 0.9,
+        weight: 1.5,
       })
-        .addTo(map)
-        .bindTooltip(`${code} (METAR station)`, { direction: "top" });
-    });
+        .addTo(stationZoneGroup)
+        .bindTooltip(`${code}: ${st.name}`);
 
-    const activeStationInfo = STATION_COORDS[stationSelect.value] || STATION_COORDS.KLAL;
-    const activeStationMarker = L.circleMarker([activeStationInfo.lat, activeStationInfo.lon], {
-      radius: 9,
-      color: "#b45309",
-      fillColor: "#f59e0b",
-      fillOpacity: 0.95,
-      weight: 2.5,
-    })
-      .addTo(map)
-      .bindTooltip(`Active METAR: ${stationSelect.value}`, { permanent: true, direction: "right" });
+      stationZoneCircles[code] = circle;
+    });
 
     const originMarker = L.circleMarker([originPoint.lat, originPoint.lon], {
       radius: 8,
@@ -451,6 +495,105 @@
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
 
+    function stopPlayback() {
+      isPlaying = false;
+      if (playTimerId !== null) {
+        clearTimeout(playTimerId);
+        playTimerId = null;
+      }
+      playSimBtn.textContent = "Play";
+    }
+
+    function stepDelayMsForScore(score) {
+      const clamped = Math.max(0, Math.min(100, Number(score) || 0));
+      // 0 risk -> ~250ms (0.25s); 100 risk -> ~1200ms (1.20s)
+      return Math.round(250 + (clamped / 100) * 950);
+    }
+
+    function scheduleNextPlayStep() {
+      if (!isPlaying || !Array.isArray(lastAssessment?.simulation?.timeline)) return;
+      const timeline = lastAssessment.simulation.timeline;
+      const maxMin = Number(timeSlider.max) || 0;
+      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+
+      if (currentSimMinute >= maxMin) {
+        stopPlayback();
+        return;
+      }
+
+      const activeEntry =
+        timeline.find((s) => s.time_minute === currentSimMinute) || timeline[0];
+      const delayMs = stepDelayMsForScore(activeEntry?.risk?.score ?? 0);
+
+      playTimerId = setTimeout(() => {
+        if (!isPlaying) return;
+        currentSimMinute = Math.min(maxMin, currentSimMinute + step);
+        timeSlider.value = currentSimMinute;
+        updateAircraftMarkerAtTime(currentSimMinute);
+        scheduleNextPlayStep();
+      }, delayMs);
+    }
+
+    playSimBtn.addEventListener("click", () => {
+      if (!Array.isArray(lastAssessment?.simulation?.timeline)) return;
+      if (isPlaying) {
+        stopPlayback();
+      } else {
+        const maxMin = Number(timeSlider.max) || 0;
+        if (currentSimMinute >= maxMin) {
+          currentSimMinute = 0;
+          timeSlider.value = 0;
+          updateAircraftMarkerAtTime(0);
+        }
+        isPlaying = true;
+        playSimBtn.textContent = "Pause";
+        scheduleNextPlayStep();
+      }
+    });
+
+    async function refreshLiveZonesVisuals(activeZoneCode = null) {
+      const mode = stormSelect.value;
+      const usesLive = mode === "live" || mode === "hybrid";
+      stationSelect.disabled = !usesLive;
+
+      if (usesLive && !liveMetarsByStation) {
+        try {
+          const resp = await fetch("/api/live-zones");
+          if (resp.ok) {
+            const payload = await resp.json();
+            liveMetarsByStation = payload.metars || {};
+          }
+        } catch (_) {
+          // Ignore transient fetch errors during visual sync
+        }
+      }
+
+      Object.entries(STATION_ZONES).forEach(([code]) => {
+        const circle = stationZoneCircles[code];
+        if (!circle) return;
+        const isHighlighted = usesLive && activeZoneCode === code;
+        const isRef = usesLive && stationSelect.value === code;
+        circle.setStyle({
+          opacity: usesLive ? 0.9 : 0.25,
+          fillOpacity: isHighlighted ? 0.26 : isRef ? 0.14 : usesLive ? 0.07 : 0.02,
+          color: isHighlighted ? "#0f766e" : isRef ? "#d97706" : "#64748b",
+          weight: isHighlighted ? 2.5 : isRef ? 2 : 1.2,
+        });
+      });
+    }
+
+    stormSelect.addEventListener("change", () => {
+      stopPlayback();
+      const activeZone =
+        lastAssessment?.simulation?.timeline?.find(
+          (s) => s.time_minute === currentSimMinute
+        )?.active_zone_code || stationSelect.value;
+      refreshLiveZonesVisuals(activeZone);
+    });
+    stationSelect.addEventListener("change", () => {
+      refreshLiveZonesVisuals(stationSelect.value);
+    });
+
     toggleWeatherBuilderBtn.addEventListener("click", () => {
       const hidden = weatherBuilderBody.classList.toggle("hidden");
       toggleWeatherBuilderBtn.textContent = hidden
@@ -458,7 +601,6 @@
         : "Hide Weather Builder";
     });
 
-    // Keep radius behavior intuitive: cylinder stays uniform, cone defaults slightly larger
     function syncRadiusDefaultsForShape() {
       const startR = Math.max(1, Number(evStartRadiusInput.value) || 8);
       if (evShapeSelect.value === "cylinder") {
@@ -468,7 +610,10 @@
         evEndRadiusInput.disabled = false;
         const currentEnd = Number(evEndRadiusInput.value) || 0;
         if (currentEnd <= startR) {
-          evEndRadiusInput.value = Math.max(startR + 4, Math.round(startR * 1.4 * 10) / 10);
+          evEndRadiusInput.value = Math.max(
+            startR + 4,
+            Math.round(startR * 1.4 * 10) / 10
+          );
         }
       }
     }
@@ -497,7 +642,8 @@
       const lat2 = toRad(b.lat);
       const sinLat = Math.sin(dLat / 2);
       const sinLon = Math.sin(dLon / 2);
-      const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
+      const h =
+        sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
       return 2 * R_NM * Math.asin(Math.min(1, Math.sqrt(h)));
     }
 
@@ -574,26 +720,6 @@
       renderWeatherOverlays();
     });
 
-    function syncStationMarker() {
-      const code = stationSelect.value;
-      const info = STATION_COORDS[code] || STATION_COORDS.KLAL;
-      const isLive = stormSelect.value === "live";
-
-      stationSelect.disabled = !isLive;
-      activeStationMarker.setLatLng([info.lat, info.lon]);
-      activeStationMarker.setStyle({
-        opacity: isLive ? 1 : 0.45,
-        fillOpacity: isLive ? 0.95 : 0.35,
-      });
-      activeStationMarker.setTooltipContent(
-        isLive ? `Active METAR: ${code}` : `METAR Ref: ${code} (Calm simulation)`
-      );
-    }
-
-    stationSelect.addEventListener("change", syncStationMarker);
-    stormSelect.addEventListener("change", syncStationMarker);
-    syncStationMarker();
-
     function syncRouteVisualsAndMetrics() {
       originMarker.setLatLng([originPoint.lat, originPoint.lon]);
       originMarker.setPopupContent(`Origin: ${originPoint.name}`);
@@ -606,8 +732,12 @@
         [destPoint.lat, destPoint.lon],
       ]);
 
-      originCoordsEl.textContent = `${originPoint.name} (${originPoint.lat.toFixed(4)}, ${originPoint.lon.toFixed(4)})`;
-      destCoordsEl.textContent = `${destPoint.name} (${destPoint.lat.toFixed(4)}, ${destPoint.lon.toFixed(4)})`;
+      originCoordsEl.textContent = `${originPoint.name} (${originPoint.lat.toFixed(
+        4
+      )}, ${originPoint.lon.toFixed(4)})`;
+      destCoordsEl.textContent = `${destPoint.name} (${destPoint.lat.toFixed(
+        4
+      )}, ${destPoint.lon.toFixed(4)})`;
 
       if (!manualRouteOverride.checked) {
         applyMapRouteMetrics();
@@ -631,7 +761,13 @@
       }
     });
 
-    function buildSweptPolygonCoords(start, end, headingDeg, startRadiusNm, endRadiusNm) {
+    function buildSweptPolygonCoords(
+      start,
+      end,
+      headingDeg,
+      startRadiusNm,
+      endRadiusNm
+    ) {
       const leftAngle = (headingDeg - 90 + 360) % 360;
       const rightAngle = (headingDeg + 90) % 360;
 
@@ -653,7 +789,8 @@
       const active = rel >= 0 && rel <= ev.durationMinutes;
       const expired = rel > ev.durationMinutes;
       const clampedRel = Math.max(0, Math.min(rel, ev.durationMinutes));
-      const progress = ev.durationMinutes > 0 ? clampedRel / ev.durationMinutes : 1;
+      const progress =
+        ev.durationMinutes > 0 ? clampedRel / ev.durationMinutes : 1;
       const traveledNm = ev.speedKt * (clampedRel / 60);
       const currentPos = destinationPoint(
         { lat: ev.lat, lon: ev.lon },
@@ -670,7 +807,9 @@
           ? ev.startRadiusNm + (ev.endRadiusNm - ev.startRadiusNm) * progress
           : ev.startRadiusNm;
       const remainingMinutes =
-        rel < 0 ? ev.durationMinutes : Math.max(0, Math.round(ev.durationMinutes - rel));
+        rel < 0
+          ? ev.durationMinutes
+          : Math.max(0, Math.round(ev.durationMinutes - rel));
 
       return {
         active,
@@ -707,9 +846,9 @@
         })
           .addTo(weatherOverlayGroup)
           .bindTooltip(
-            `${ev.id} (${ev.presetKey}, ${ev.shape}) · R=${snap.radiusNm.toFixed(1)} NM · ${
-              snap.expired ? "Expired" : `${snap.remainingMinutes}m left`
-            }`,
+            `${ev.id} (${ev.presetKey}, ${ev.shape}) · R=${snap.radiusNm.toFixed(
+              1
+            )} NM · ${snap.expired ? "Expired" : `${snap.remainingMinutes}m left`}`,
             { sticky: true }
           );
 
@@ -751,11 +890,19 @@
 
           const onMove = (moveEvt) => {
             const target = { lat: moveEvt.latlng.lat, lon: moveEvt.latlng.lng };
-            const distNm = distanceNmBetween({ lat: ev.lat, lon: ev.lon }, target);
-            const hdg = Math.round(bearingDegBetween({ lat: ev.lat, lon: ev.lon }, target)) % 360;
+            const distNm = distanceNmBetween(
+              { lat: ev.lat, lon: ev.lon },
+              target
+            );
+            const hdg =
+              Math.round(bearingDegBetween({ lat: ev.lat, lon: ev.lon }, target)) %
+              360;
             const durationHours = Math.max(0.08, ev.durationMinutes / 60);
             ev.headingDeg = hdg;
-            ev.speedKt = Math.max(0, Math.min(45, Math.round(distNm / durationHours)));
+            ev.speedKt = Math.max(
+              0,
+              Math.min(45, Math.round(distNm / durationHours))
+            );
             renderEventList();
             renderWeatherOverlays();
           };
@@ -774,7 +921,8 @@
 
     function renderEventList() {
       if (weatherEvents.length === 0) {
-        eventListEl.innerHTML = '<div class="hint">No weather events placed yet.</div>';
+        eventListEl.innerHTML =
+          '<div class="hint">No weather events placed yet.</div>';
         return;
       }
 
@@ -788,7 +936,9 @@
             : "Scheduled";
           const radiusDesc =
             ev.shape === "cone"
-              ? `${ev.startRadiusNm}→${snap.radiusNm.toFixed(1)} NM cone (end ${ev.endRadiusNm} NM)`
+              ? `${ev.startRadiusNm}→${snap.radiusNm.toFixed(
+                  1
+                )} NM cone (end ${ev.endRadiusNm} NM)`
               : `${ev.startRadiusNm} NM uniform cylinder`;
 
           return `
@@ -819,11 +969,21 @@
       const lon = Number(e.latlng.lng.toFixed(4));
 
       if (pickMode === "origin") {
-        originPoint = { code: "CUSTOM", name: "Custom Origin", lat, lon };
+        originPoint = {
+          code: "CUSTOM",
+          name: "Custom Origin",
+          lat,
+          lon,
+        };
         originSelect.value = "CUSTOM";
         syncRouteVisualsAndMetrics();
       } else if (pickMode === "destination") {
-        destPoint = { code: "CUSTOM", name: "Custom Destination", lat, lon };
+        destPoint = {
+          code: "CUSTOM",
+          name: "Custom Destination",
+          lat,
+          lon,
+        };
         destSelect.value = "CUSTOM";
         syncRouteVisualsAndMetrics();
       } else if (pickMode === "weather") {
@@ -831,7 +991,11 @@
         const startRadiusNm = Math.max(1, Number(evStartRadiusInput.value) || 8);
         const endRadiusNm =
           shape === "cone"
-            ? Math.max(1, Number(evEndRadiusInput.value) || Math.round(startRadiusNm * 1.4 * 10) / 10)
+            ? Math.max(
+                1,
+                Number(evEndRadiusInput.value) ||
+                  Math.round(startRadiusNm * 1.4 * 10) / 10
+              )
             : startRadiusNm;
 
         weatherEvents.push({
@@ -859,7 +1023,9 @@
       const items = options
         .map(
           (opt) =>
-            `<li><strong>${opt.title}</strong> (${opt.feasible ? "Feasible" : "Reserve/Status Constrained"}): ${opt.detail}</li>`
+            `<li><strong>${opt.title}</strong> (${
+              opt.feasible ? "Feasible" : "Reserve/Status Constrained"
+            }): ${opt.detail}</li>`
         )
         .join("");
       return `<div style="margin-top:0.4rem;"><strong>Pilot / Dispatcher Options:</strong><ul class="options-box">${items}</ul></div>`;
@@ -884,18 +1050,26 @@
           const lat = originPoint.lat + (destPoint.lat - originPoint.lat) * frac;
           const lon = originPoint.lon + (destPoint.lon - originPoint.lon) * frac;
           aircraftMarker.setLatLng([lat, lon]);
-          aircraftMarker.setTooltipContent(`Aircraft T+${entry.time_minute}m (${entry.risk.status})`);
+          aircraftMarker.setTooltipContent(
+            `Aircraft T+${entry.time_minute}m (${entry.risk.status})`
+          );
         }
 
+        const paceMs = stepDelayMsForScore(entry.risk.score);
         timeReadout.textContent = `T+${entry.time_minute}m / ${sim.total_flight_minutes}m`;
         stepSummary.innerHTML =
           `<strong>T+${entry.time_minute}m</strong> · Flown: <strong>${entry.flown_nm} NM</strong> · ` +
-          `Status: <strong>${entry.risk.status}</strong> (Score: <strong>${entry.risk.score}/100</strong>)` +
+          `Status: <strong>${entry.risk.status}</strong> (Score: <strong>${entry.risk.score}/100</strong> · Pace: <strong>${(paceMs / 1000).toFixed(2)}s/step</strong>)` +
+          (entry.active_zone_code
+            ? ` · Zone: <strong>${entry.active_zone_code}</strong>`
+            : "") +
           (entry.intersecting_event_id
-            ? ` · Intersecting: <strong>${entry.intersecting_event_id}</strong>`
+            ? ` · Event: <strong>${entry.intersecting_event_id}</strong>`
             : "") +
           `<br /><span class="hint">${entry.risk.action}</span>` +
           renderPilotOptionsHtml(entry.risk.pilot_options);
+
+        refreshLiveZonesVisuals(entry.active_zone_code);
       } else {
         aircraftMarker.setLatLng([originPoint.lat, originPoint.lon]);
         aircraftMarker.setTooltipContent(`Aircraft T+${minute}m`);
@@ -906,20 +1080,29 @@
     }
 
     timeSlider.addEventListener("input", () => {
+      stopPlayback();
       currentSimMinute = Number(timeSlider.value);
       updateAircraftMarkerAtTime(currentSimMinute);
     });
 
-    prevStepBtn.addEventListener("click", () => {
-      const step = Number(timeSlider.step) || 5;
-      currentSimMinute = Math.max(Number(timeSlider.min) || 0, currentSimMinute - step);
+    stepBackBtn.addEventListener("click", () => {
+      stopPlayback();
+      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+      currentSimMinute = Math.max(
+        Number(timeSlider.min) || 0,
+        currentSimMinute - step
+      );
       timeSlider.value = currentSimMinute;
       updateAircraftMarkerAtTime(currentSimMinute);
     });
 
-    nextStepBtn.addEventListener("click", () => {
-      const step = Number(timeSlider.step) || 5;
-      currentSimMinute = Math.min(Number(timeSlider.max) || 0, currentSimMinute + step);
+    stepFwdBtn.addEventListener("click", () => {
+      stopPlayback();
+      const step = Number(timeSlider.step) || Number(simStepSelect.value) || 5;
+      currentSimMinute = Math.min(
+        Number(timeSlider.max) || 0,
+        currentSimMinute + step
+      );
       timeSlider.value = currentSimMinute;
       updateAircraftMarkerAtTime(currentSimMinute);
     });
@@ -927,9 +1110,11 @@
     syncRouteVisualsAndMetrics();
     renderEventList();
     renderWeatherOverlays();
+    refreshLiveZonesVisuals(stationSelect.value);
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      stopPlayback();
 
       const payload = {
         aircraft_preset: document.getElementById("aircraft_preset").value,
@@ -940,12 +1125,13 @@
         route_distance_nm: Number(distanceInput.value),
         flight_heading_deg: Number(headingInput.value),
         data_age_minutes: 5,
-        step_minutes: Number(simStepInput.value) || 5,
+        step_minutes: Number(simStepSelect.value) || 5,
         weather_events: weatherEvents,
       };
 
       output.textContent = "Evaluating flight risk timeline...";
       briefingBtn.disabled = true;
+      playSimBtn.disabled = true;
 
       try {
         const res = await fetch("/api/assess", {
@@ -961,24 +1147,32 @@
         output.textContent = JSON.stringify(data, null, 2);
         lastAssessment = data;
         briefingBtn.disabled = false;
-        briefingOutput.textContent = "Click 'Generate Plain-English Briefing' to summarize this assessment.";
+        briefingOutput.textContent =
+          "Click 'Generate Plain-English Briefing' to summarize this assessment.";
 
-        if (Array.isArray(data.simulation?.timeline) && data.simulation.timeline.length > 0) {
+        if (
+          Array.isArray(data.simulation?.timeline) &&
+          data.simulation.timeline.length > 0
+        ) {
           timeSlider.min = 0;
           timeSlider.max = data.simulation.total_flight_minutes;
           timeSlider.step = data.simulation.step_minutes || 5;
           timeSlider.disabled = false;
+          playSimBtn.disabled = false;
           currentSimMinute = data.simulation.worst_case?.time_minute ?? 0;
           timeSlider.value = currentSimMinute;
         } else {
           timeSlider.disabled = true;
+          playSimBtn.disabled = true;
           currentSimMinute = 0;
-          stepSummary.textContent = "Timeline unavailable—ensure server.js is restarted and running the updated build.";
+          stepSummary.textContent =
+            "Timeline unavailable—ensure server.js is restarted and running the updated build.";
         }
         updateAircraftMarkerAtTime(currentSimMinute);
       } catch (err) {
         lastAssessment = null;
         timeSlider.disabled = true;
+        playSimBtn.disabled = true;
         output.textContent = `Error: ${err.message}`;
       }
     });
@@ -1001,7 +1195,8 @@
         }
 
         const header = data.source ? `\n\n` : "";
-        briefingOutput.textContent = header + (data.briefing || "No briefing returned.");
+        briefingOutput.textContent =
+          header + (data.briefing || "No briefing returned.");
       } catch (err) {
         briefingOutput.textContent = `Error: ${err.message}`;
       } finally {

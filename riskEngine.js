@@ -51,6 +51,8 @@ export const AIRCRAFT_PRESETS = {
 
 export const STORM_PRESETS = {
   live: null,
+  calm: CLEAR_BASELINE_WEATHER,
+  hybrid: CLEAR_BASELINE_WEATHER,
   small: {
     label: "Small: Sea-Breeze Gusts",
     wspd: 14,
@@ -86,24 +88,70 @@ export const FLORIDA_STATIONS = {
     name: "Lakeland Linder / SunTrax Hub (KLAL)",
     lat: 27.9889,
     lon: -82.0186,
+    zoneRadiusNm: 22,
   },
   KTPA: {
     code: "KTPA",
     name: "Tampa International (KTPA)",
     lat: 27.9755,
     lon: -82.5332,
+    zoneRadiusNm: 24,
   },
   KMCO: {
     code: "KMCO",
     name: "Orlando International (KMCO)",
     lat: 28.4312,
     lon: -81.3081,
+    zoneRadiusNm: 24,
   },
   KDAB: {
     code: "KDAB",
     name: "Daytona Beach International (KDAB)",
     lat: 29.1799,
     lon: -81.0581,
+    zoneRadiusNm: 22,
+  },
+  KMLB: {
+    code: "KMLB",
+    name: "Melbourne Orlando Intl / Space Coast (KMLB)",
+    lat: 28.1028,
+    lon: -80.6458,
+    zoneRadiusNm: 22,
+  },
+  KRSW: {
+    code: "KRSW",
+    name: "Southwest Florida Intl / Fort Myers (KRSW)",
+    lat: 26.5362,
+    lon: -81.7552,
+    zoneRadiusNm: 24,
+  },
+  KPBI: {
+    code: "KPBI",
+    name: "Palm Beach International (KPBI)",
+    lat: 26.6832,
+    lon: -80.0956,
+    zoneRadiusNm: 22,
+  },
+  KFLL: {
+    code: "KFLL",
+    name: "Fort Lauderdale-Hollywood Intl (KFLL)",
+    lat: 26.0726,
+    lon: -80.1527,
+    zoneRadiusNm: 22,
+  },
+  KMIA: {
+    code: "KMIA",
+    name: "Miami International (KMIA)",
+    lat: 25.7959,
+    lon: -80.287,
+    zoneRadiusNm: 24,
+  },
+  KJAX: {
+    code: "KJAX",
+    name: "Jacksonville International (KJAX)",
+    lat: 30.4941,
+    lon: -81.6879,
+    zoneRadiusNm: 25,
   },
 };
 
@@ -188,7 +236,10 @@ export function normalizeWeatherEvent(raw, idx = 0) {
     : "medium";
   const startRadiusNm = Math.max(1, safeNum(raw?.startRadiusNm, 8));
   const shape = raw?.shape === "cone" ? "cone" : "cylinder";
-  const defaultConeEnd = Math.max(startRadiusNm + 4, Math.round(startRadiusNm * 1.4 * 10) / 10);
+  const defaultConeEnd = Math.max(
+    startRadiusNm + 4,
+    Math.round(startRadiusNm * 1.4 * 10) / 10
+  );
   const endRadiusNm =
     shape === "cone"
       ? Math.max(1, safeNum(raw?.endRadiusNm, defaultConeEnd))
@@ -247,42 +298,12 @@ export function evaluateWeatherEventAtTime(event, elapsedMinutes) {
   };
 }
 
-export async function fetchLiveMetar(station = "KLAL") {
-  const cleanStation =
-    String(station || "KLAL")
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, "") || "KLAL";
-  const url = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(
-    cleanStation
-  )}&format=json`;
+function parseMetarObservation(obs, fallbackStation) {
+  const cleanStation = String(obs?.icaoId || fallbackStation || "KLAL")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
 
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Florida-AAM-Weather-Guard/1.0 (hackathon-demo)",
-    },
-  });
-
-  if (!res.ok || res.status === 204) {
-    throw new Error(`No live METAR available for ${cleanStation} (HTTP ${res.status})`);
-  }
-
-  const rows = await res.json();
-  const obs = Array.isArray(rows) ? rows[0] : null;
-  if (!obs) {
-    throw new Error(`Empty METAR payload for ${cleanStation}`);
-  }
-
-  console.log("LIVE METAR OBS:", {
-    station: cleanStation,
-    rawOb: obs.rawOb,
-    obsTime: obs.obsTime,
-    reportTime: obs.reportTime,
-    wspd: obs.wspd,
-    wgst: obs.wgst,
-    wdir: obs.wdir,
-  });
-
-  const clouds = Array.isArray(obs.clouds) ? obs.clouds : [];
+  const clouds = Array.isArray(obs?.clouds) ? obs.clouds : [];
   const ceilingLayer = clouds.find(
     (c) =>
       ["BKN", "OVC", "VV"].includes(c.cover) &&
@@ -292,9 +313,9 @@ export async function fetchLiveMetar(station = "KLAL") {
   const ceilingFt = ceilingLayer ? ceilingLayer.base : 10000;
 
   let ageMinutes = 5;
-  if (typeof obs.obsTime === "number") {
+  if (typeof obs?.obsTime === "number") {
     ageMinutes = Math.max(0, Math.round((Date.now() - obs.obsTime * 1000) / 60000));
-  } else if (obs.reportTime) {
+  } else if (obs?.reportTime) {
     const parsedMs = Date.parse(obs.reportTime);
     if (!Number.isNaN(parsedMs)) {
       ageMinutes = Math.max(0, Math.round((Date.now() - parsedMs) / 60000));
@@ -302,34 +323,99 @@ export async function fetchLiveMetar(station = "KLAL") {
   }
 
   const rawVis =
-    typeof obs.visib === "string"
+    typeof obs?.visib === "string"
       ? parseFloat(obs.visib)
-      : Number(obs.visib ?? 10);
+      : Number(obs?.visib ?? 10);
 
   const parsedWdir =
-    typeof obs.wdir === "number" && Number.isFinite(obs.wdir) ? obs.wdir : 0;
+    typeof obs?.wdir === "number" && Number.isFinite(obs.wdir) ? obs.wdir : 0;
 
   return {
     station: cleanStation,
-    label: `Live METAR (${cleanStation}) — ${obs.rawOb || "Current Observation"}`,
-    rawOb: obs.rawOb || "",
+    label: `Live METAR (${cleanStation}) — ${obs?.rawOb || "Current Observation"}`,
+    rawOb: obs?.rawOb || "",
     dataAgeMinutes: ageMinutes,
     weather: {
-      wspd: safeNum(obs.wspd, 0),
-      wgst: obs.wgst != null ? safeNum(obs.wgst, safeNum(obs.wspd, 0)) : safeNum(obs.wspd, 0),
+      wspd: safeNum(obs?.wspd, 0),
+      wgst:
+        obs?.wgst != null
+          ? safeNum(obs.wgst, safeNum(obs?.wspd, 0))
+          : safeNum(obs?.wspd, 0),
       wdir: parsedWdir,
       visib: Number.isFinite(rawVis) ? rawVis : 10.0,
       ceiling_ft: ceilingFt,
-      wxString: String(obs.wxString || ""),
+      wxString: String(obs?.wxString || ""),
     },
   };
 }
 
-function calcArrivalBatteryPct({
-  aircraft,
-  distanceNm,
-  headwindKt,
-}) {
+export async function fetchLiveMetar(station = "KLAL") {
+  const cleanStation =
+    String(station || "KLAL")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "") || "KLAL";
+  const batch = await fetchLiveMetars([cleanStation]);
+  if (!batch[cleanStation]) {
+    throw new Error(`No live METAR available for ${cleanStation}`);
+  }
+  return batch[cleanStation];
+}
+
+// Batch-fetch live METAR observations for multiple Florida stations in one API call
+export async function fetchLiveMetars(stations = Object.keys(FLORIDA_STATIONS)) {
+  const cleanList = Array.from(
+    new Set(
+      (Array.isArray(stations) ? stations : [stations])
+        .map((s) =>
+          String(s || "")
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "")
+        )
+        .filter(Boolean)
+    )
+  );
+  if (cleanList.length === 0) return {};
+
+  const url = `https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(
+    cleanList.join(",")
+  )}&format=json`;
+
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Florida-AAM-Weather-Guard/1.0 (hackathon-demo)",
+    },
+  });
+
+  if (!res.ok || res.status === 204) {
+    throw new Error(`No live METAR available for ${cleanList.join(",")} (HTTP ${res.status})`);
+  }
+
+  const rows = await res.json();
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error(`Empty METAR payload for ${cleanList.join(",")}`);
+  }
+
+  const byStation = {};
+  for (const obs of rows) {
+    if (!obs) continue;
+    const code = String(obs.icaoId || "").toUpperCase();
+    if (!code) continue;
+    console.log("LIVE METAR OBS:", {
+      station: code,
+      rawOb: obs.rawOb,
+      obsTime: obs.obsTime,
+      reportTime: obs.reportTime,
+      wspd: obs.wspd,
+      wgst: obs.wgst,
+      wdir: obs.wdir,
+    });
+    byStation[code] = parseMetarObservation(obs, code);
+  }
+
+  return byStation;
+}
+
+function calcArrivalBatteryPct({ aircraft, distanceNm, headwindKt }) {
   const effectiveGroundspeed = Math.max(aircraft.cruise_speed_kt - headwindKt, 15.0);
   const adjustedDistance =
     Math.max(0, distanceNm) * (aircraft.cruise_speed_kt / effectiveGroundspeed);
@@ -347,16 +433,24 @@ function buildPilotOptions({
   effectiveGroundspeed,
   arrivalBatteryPct,
   intersectingEvent,
+  activeZone,
   aircraftPos,
 }) {
   if (status === "GO") return [];
 
   const options = [];
-  const hazardRadiusNm = intersectingEvent ? safeNum(intersectingEvent.radiusNm, 8) : 8;
-  // Semicircular arc around storm cell adds ~ (pi/2 - 1)*R to ~ (pi/2)*R; use ~1.35x radius with 2 NM clearance buffer
+  const hazardRadiusNm = intersectingEvent
+    ? safeNum(intersectingEvent.radiusNm, 8)
+    : activeZone
+    ? safeNum(activeZone.zoneRadiusNm, 15)
+    : 8;
   const skirtRadiusNm = hazardRadiusNm + 2;
-  const skirtExtraNm = Math.round(((Math.PI * skirtRadiusNm) / 2 - skirtRadiusNm * 0.4) * 10) / 10;
-  const skirtExtraMin = Math.max(1, Math.round((skirtExtraNm / effectiveGroundspeed) * 60));
+  const skirtExtraNm =
+    Math.round(((Math.PI * skirtRadiusNm) / 2 - skirtRadiusNm * 0.4) * 10) / 10;
+  const skirtExtraMin = Math.max(
+    1,
+    Math.round((skirtExtraNm / effectiveGroundspeed) * 60)
+  );
   const skirtTotalDistanceNm = safeNum(routeDistanceNm, 35) + skirtExtraNm;
   const skirtBattery = calcArrivalBatteryPct({
     aircraft,
@@ -370,32 +464,47 @@ function buildPilotOptions({
       id: "monitor_proceed",
       title: "Proceed With Heightened Monitoring",
       feasible: true,
-      detail: `Stay on corridor (${arrivalBatteryPct}% est. battery vs. ${aircraft.min_reserve_pct}% min reserve) while closely tracking gusts, crosswind, and battery burn.`,
+      detail: `Stay on corridor (${arrivalBatteryPct}% est. battery vs. ${aircraft.min_reserve_pct}% min reserve) while tracking gusts, crosswind, and battery burn.`,
     });
-    if (intersectingEvent) {
+    if (intersectingEvent || activeZone) {
+      const targetLabel = intersectingEvent
+        ? intersectingEvent.id
+        : `${activeZone.code} zone`;
       options.push({
         id: "skirt_early",
-        title: `Preemptive Skirt Around ${intersectingEvent.id}`,
+        title: `Preemptive Skirt Around ${targetLabel}`,
         feasible: skirtBatteryOk,
         extra_distance_nm: skirtExtraNm,
         extra_minutes: skirtExtraMin,
         resulting_battery_pct: skirtBattery.arrivalBatteryPct,
-        detail: `Skirting ~${skirtExtraNm} NM (+${skirtExtraMin} min) yields ${skirtBattery.arrivalBatteryPct}% arrival battery (${skirtBatteryOk ? "within" : "below"} ${aircraft.min_reserve_pct}% reserve).`,
+        detail: `Skirting ~${skirtExtraNm} NM (+${skirtExtraMin} min) yields ${skirtBattery.arrivalBatteryPct}% arrival battery (${
+          skirtBatteryOk ? "within" : "below"
+        } ${aircraft.min_reserve_pct}% reserve).`,
       });
     }
   }
 
-  if (status === "REROUTE / DIVERT" || status === "NO-GO / HOLD" || status === "HOLD (SAFE DEFAULT)") {
+  if (
+    status === "REROUTE / DIVERT" ||
+    status === "NO-GO / HOLD" ||
+    status === "HOLD (SAFE DEFAULT)"
+  ) {
+    const targetLabel = intersectingEvent
+      ? `${intersectingEvent.id} Cell`
+      : activeZone
+      ? `${activeZone.code} Weather Zone`
+      : "Corridor Hazard";
+
     options.push({
       id: "skirt_storm",
-      title: intersectingEvent
-        ? `Skirt Around ${intersectingEvent.id} Cell`
-        : "Lateral Corridor Reroute",
+      title: `Skirt Around ${targetLabel}`,
       feasible: skirtBatteryOk && status !== "NO-GO / HOLD",
       extra_distance_nm: skirtExtraNm,
       extra_minutes: skirtExtraMin,
       resulting_battery_pct: skirtBattery.arrivalBatteryPct,
-      detail: `Traversing ~${skirtExtraNm} NM extra (+${skirtExtraMin} min) leaves ${skirtBattery.arrivalBatteryPct}% arrival battery (${skirtBatteryOk ? "sufficient" : "insufficient"} for ${aircraft.min_reserve_pct}% reserve).`,
+      detail: `Traversing ~${skirtExtraNm} NM extra (+${skirtExtraMin} min) leaves ${skirtBattery.arrivalBatteryPct}% arrival battery (${
+        skirtBatteryOk ? "sufficient" : "insufficient"
+      } for ${aircraft.min_reserve_pct}% reserve).`,
     });
 
     if (aircraftPos) {
@@ -420,18 +529,25 @@ function buildPilotOptions({
           feasible: divertOk,
           divert_leg_nm: Math.round(nearest.distNm * 10) / 10,
           resulting_battery_pct: divertBattery.arrivalBatteryPct,
-          detail: `${nearest.name} is ~${Math.round(nearest.distNm * 10) / 10} NM away; estimated battery at divert landing is ${divertBattery.arrivalBatteryPct}% (${divertOk ? "feasible" : "reserve risk"}).`,
+          detail: `${nearest.name} is ~${
+            Math.round(nearest.distNm * 10) / 10
+          } NM away; estimated battery at divert landing is ${
+            divertBattery.arrivalBatteryPct
+          }% (${divertOk ? "feasible" : "reserve risk"}).`,
         });
       }
     }
 
     options.push({
       id: "hold_position",
-      title: flownDistanceNm && flownDistanceNm > 0 ? "Hold / Loiter Clear or Return" : "Hold on Ground",
+      title:
+        flownDistanceNm && flownDistanceNm > 0
+          ? "Hold / Loiter Clear or Return"
+          : "Hold on Ground",
       feasible: true,
       detail:
         flownDistanceNm && flownDistanceNm > 0
-          ? "Hold clear of active weather cell, await cell decay/movement, or return to departure pad if reserves tighten."
+          ? "Hold clear of active weather cell/zone, await cell decay or movement, or return to departure pad if reserves tighten."
           : "Maintain ground hold until weather improves or telemetry refreshes; pilot/dispatcher sign-off required.",
     });
   }
@@ -447,6 +563,7 @@ export function computeSegmentRisk({
   dataAgeMinutes = 5,
   flownDistanceNm = null,
   intersectingEvent = null,
+  activeZone = null,
   aircraftPos = null,
 }) {
   if (
@@ -455,7 +572,8 @@ export function computeSegmentRisk({
     weather?.wspd === null
   ) {
     const status = "HOLD (SAFE DEFAULT)";
-    const action = "Weather telemetry stale (>60 min) or missing. Default to Ground Hold.";
+    const action =
+      "Weather telemetry stale (>60 min) or missing. Default to Ground Hold.";
     return {
       score: 100,
       status,
@@ -471,6 +589,7 @@ export function computeSegmentRisk({
         effectiveGroundspeed: aircraft.cruise_speed_kt,
         arrivalBatteryPct: 0,
         intersectingEvent,
+        activeZone,
         aircraftPos,
       }),
     };
@@ -486,8 +605,10 @@ export function computeSegmentRisk({
   const ceilingFt = safeNum(weather.ceiling_ft, 10000);
   const wx = String(weather.wxString ?? "");
 
-  const angleRad = ((windDir - safeNum(flightHeadingDeg, 65)) * Math.PI) / 180;
-  const crosswindKt = Math.round(Math.abs(gustSpd * Math.sin(angleRad)) * 10) / 10;
+  const angleRad =
+    ((windDir - safeNum(flightHeadingDeg, 65)) * Math.PI) / 180;
+  const crosswindKt =
+    Math.round(Math.abs(gustSpd * Math.sin(angleRad)) * 10) / 10;
   const headwindKt = Math.round(windSpd * Math.cos(angleRad) * 10) / 10;
 
   if (gustSpd >= aircraft.max_gust_kt) {
@@ -500,12 +621,20 @@ export function computeSegmentRisk({
 
   if (crosswindKt >= aircraft.max_crosswind_kt) {
     score += 35;
-    triggers.push(`CROSSWIND_EXCEEDS_LIMIT (${crosswindKt}kt >= ${aircraft.max_crosswind_kt}kt)`);
+    triggers.push(
+      `CROSSWIND_EXCEEDS_LIMIT (${crosswindKt}kt >= ${aircraft.max_crosswind_kt}kt)`
+    );
   }
 
   const distanceToEvaluate =
     flownDistanceNm !== null
-      ? Math.max(0, Math.min(safeNum(flownDistanceNm, routeDistanceNm), safeNum(routeDistanceNm, 35)))
+      ? Math.max(
+          0,
+          Math.min(
+            safeNum(flownDistanceNm, routeDistanceNm),
+            safeNum(routeDistanceNm, 35)
+          )
+        )
       : safeNum(routeDistanceNm, 35);
 
   const { arrivalBatteryPct, effectiveGroundspeed } = calcArrivalBatteryPct({
@@ -542,13 +671,16 @@ export function computeSegmentRisk({
     action = "Nominal corridor conditions. Proceed as planned.";
   } else if (score <= 60) {
     status = "CAUTION";
-    action = "Monitor gusts/battery burn; verify reserve margin or consider early skirt.";
+    action =
+      "Monitor gusts/battery burn; verify reserve margin or consider early skirt.";
   } else if (score <= 80) {
     status = "REROUTE / DIVERT";
-    action = "Corridor limits exceeded. Evaluate storm skirt battery margin or divert to alternate.";
+    action =
+      "Corridor limits exceeded. Evaluate storm skirt battery margin or divert to alternate.";
   } else {
     status = "NO-GO / HOLD";
-    action = "Severe hazard. Hold or abort/reroute with human pilot/dispatcher approval.";
+    action =
+      "Severe hazard. Hold or abort/reroute with human pilot/dispatcher approval.";
   }
 
   return {
@@ -575,14 +707,39 @@ export function computeSegmentRisk({
       effectiveGroundspeed,
       arrivalBatteryPct,
       intersectingEvent,
+      activeZone,
       aircraftPos,
     }),
   };
 }
 
+function findNearestLiveZone(aircraftPos, liveMetarsByStation) {
+  if (!aircraftPos || !liveMetarsByStation) return null;
+  let best = null;
+
+  for (const [code, st] of Object.entries(FLORIDA_STATIONS)) {
+    const metar = liveMetarsByStation[code];
+    if (!metar) continue;
+    const distNm = distanceNmBetween(aircraftPos, st);
+    const radiusNm = st.zoneRadiusNm || 22;
+    if (!best || distNm < best.distNm) {
+      best = {
+        code,
+        name: st.name,
+        zoneRadiusNm: radiusNm,
+        distNm: Number(distNm.toFixed(1)),
+        insideZone: distNm <= radiusNm,
+        metar,
+      };
+    }
+  }
+  return best;
+}
+
 export function simulateFlightTimeline({
   aircraft,
   baselineWeather,
+  liveMetarsByStation = null,
   origin,
   destination,
   routeDistanceNm = 35,
@@ -600,7 +757,8 @@ export function simulateFlightTimeline({
 
   const totalFlightMinutes = Math.max(
     safeStep,
-    Math.ceil(((totalDistanceNm / aircraft.cruise_speed_kt) * 60) / safeStep) * safeStep
+    Math.ceil(((totalDistanceNm / aircraft.cruise_speed_kt) * 60) / safeStep) *
+      safeStep
   );
 
   const timeline = [];
@@ -613,12 +771,29 @@ export function simulateFlightTimeline({
     const aircraftPos =
       origin && destination
         ? {
-            lat: Number((origin.lat + (destination.lat - origin.lat) * progress).toFixed(5)),
-            lon: Number((origin.lon + (destination.lon - origin.lon) * progress).toFixed(5)),
+            lat: Number(
+              (origin.lat + (destination.lat - origin.lat) * progress).toFixed(5)
+            ),
+            lon: Number(
+              (origin.lon + (destination.lon - origin.lon) * progress).toFixed(5)
+            ),
           }
         : null;
 
+    const nearestZone = liveMetarsByStation
+      ? findNearestLiveZone(aircraftPos, liveMetarsByStation)
+      : null;
+
     let activeWeather = baselineWeather ? { ...baselineWeather } : null;
+    let stepAgeMinutes = dataAgeMinutes;
+    let weatherSource = baselineWeather ? "baseline" : "none";
+
+    if (nearestZone?.metar) {
+      activeWeather = { ...nearestZone.metar.weather };
+      stepAgeMinutes = nearestZone.metar.dataAgeMinutes;
+      weatherSource = `live-zone:${nearestZone.code}`;
+    }
+
     const activeEventSnapshots = [];
     let intersectingEvent = null;
     let closestDistNm = Infinity;
@@ -637,7 +812,10 @@ export function simulateFlightTimeline({
     }
 
     if (intersectingEvent && STORM_PRESETS[intersectingEvent.presetKey]) {
+      // Custom placed weather event overrides/intensifies the segment when intersecting
       activeWeather = { ...STORM_PRESETS[intersectingEvent.presetKey] };
+      stepAgeMinutes = 0;
+      weatherSource = `event:${intersectingEvent.id}`;
     }
 
     const risk = computeSegmentRisk({
@@ -645,9 +823,10 @@ export function simulateFlightTimeline({
       weather: activeWeather,
       routeDistanceNm: totalDistanceNm,
       flightHeadingDeg: heading,
-      dataAgeMinutes,
+      dataAgeMinutes: stepAgeMinutes,
       flownDistanceNm: flownNm,
       intersectingEvent,
+      activeZone: nearestZone,
       aircraftPos,
     });
 
@@ -656,6 +835,9 @@ export function simulateFlightTimeline({
       progress: Number(progress.toFixed(2)),
       flown_nm: flownNm,
       aircraft_position: aircraftPos,
+      active_zone_code: nearestZone ? nearestZone.code : null,
+      active_zone_inside: nearestZone ? nearestZone.insideZone : false,
+      weather_source: weatherSource,
       intersecting_event_id: intersectingEvent ? intersectingEvent.id : null,
       weather_events: activeEventSnapshots,
       risk,
