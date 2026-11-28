@@ -69,7 +69,7 @@ app.get("/api/live-zones", async (req, res) => {
 
 app.post("/api/assess", async (req, res) => {
   const {
-    aircraft_preset = "evtol_joby",
+    aircraft_preset = "regional_ctol",
     custom_aircraft = null,
     storm_preset = "live",
     station = "KLAL",

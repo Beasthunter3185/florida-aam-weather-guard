@@ -109,6 +109,7 @@
       margin-top: 0.5rem;
     }
     .inline-check input { width: auto; margin: 0; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     .coord-readout, .hint {
       font-size: 0.85rem;
       color: #4b5563;
@@ -206,7 +207,7 @@
   </div>
 
   <div class="disclaimer-bar" id="telemetryBanner">
-    <strong>Prototype Decision-Aid Only:</strong> Calculations are deterministic and grounded in NOAA/AviationWeather.gov METARs or labeled simulated cells. Human pilot/dispatcher sign-off is always required.
+    <strong>Educational simulation only:</strong> Weather falloff and aircraft performance/reserve values are simplified illustrative models, not aircraft operating data or flight guidance. Do not use for real-world dispatch or flight decisions.
   </div>
 
   <form id="assessForm">
@@ -216,9 +217,13 @@
         <select id="aircraft_preset">
           <option value="evtol_joby">Joby S4 (Tilt-Rotor Air Taxi)</option>
           <option value="evtol_archer">Archer Midnight (eVTOL)</option>
-          <option value="regional_ctol">Regional Electric CTOL (9-Pax)</option>
+          <option value="regional_ctol" selected>Regional Electric CTOL (9-Pax)</option>
           <option value="cargo_drone">Part 135 Autonomous Cargo UAS</option>
-          <option value="ga_trainer_c172">Cessna 172S Skyhawk (GA Trainer)</option>
+          <option value="ga_trainer_c152">Cessna 152 (Trainer Simulation)</option>
+          <option value="ga_trainer_c172">Cessna 172S Skyhawk (Trainer Simulation)</option>
+          <option value="ga_trainer_pa28">Piper PA-28 Archer III (Trainer Simulation)</option>
+          <option value="ga_trainer_da40">Diamond DA40 (Trainer Simulation)</option>
+          <option value="custom">Custom Aircraft Configuration</option>
         </select>
       </label>
 
@@ -235,6 +240,45 @@
         Decision Prompt Threshold (Risk Score)
         <input type="number" id="action_threshold" value="50" min="10" max="95" step="5" />
       </label>
+    </div>
+
+    <div id="customAircraftPanel" class="panel hidden">
+      <strong>Custom aircraft profile</strong>
+      <div class="hint">
+        These generic simulation values do not represent certified aircraft limits or fuel/battery performance. Trainer profiles use the same simplified range-based energy model as the electric profiles.
+      </div>
+      <fieldset id="customAircraftFields" disabled>
+        <div class="grid-3">
+          <label>
+            Configuration Name
+            <input type="text" id="custom_aircraft_name" maxlength="60" value="My Aircraft" required />
+          </label>
+          <label>
+            Gust Limit (kt)
+            <input type="number" id="custom_max_gust_kt" min="1" max="120" value="38" step="1" required />
+          </label>
+          <label>
+            Crosswind Limit (kt)
+            <input type="number" id="custom_max_crosswind_kt" min="1" max="60" value="25" step="1" required />
+          </label>
+          <label>
+            Cruise Speed (kt)
+            <input type="number" id="custom_cruise_speed_kt" min="20" max="450" value="175" step="1" required />
+          </label>
+          <label>
+            Simulated Energy Range (NM)
+            <input type="number" id="custom_energy_range_nm" min="5" max="5000" value="300" step="1" required />
+          </label>
+          <label>
+            Minimum Reserve (%)
+            <input type="number" id="custom_min_reserve_pct" min="0" max="80" value="20" step="1" required />
+          </label>
+        </div>
+        <label class="inline-check">
+          <input type="checkbox" id="custom_ifr_certified" checked />
+          Simulate IFR capability
+        </label>
+      </fieldset>
     </div>
 
     <div class="grid-2">
@@ -291,7 +335,7 @@
 
       <div id="weatherBuilderBody">
         <div class="hint">
-          Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (strongest at center, weakening with distance at a constant decay rate per NM), plus optional custom wind speed (kt).
+          Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (darkest/strongest at the center, progressively lighter/weaker toward the edge), plus optional custom wind speed (kt). Radial bands and the modeled lower-intensity corridor are illustrative, not meteorological forecasts.
         </div>
 
         <div class="grid-3">
@@ -478,8 +522,16 @@
       medium: { stroke: "#d97706", fill: "#fbbf24" },
       large: { stroke: "#dc2626", fill: "#f87171" },
     };
+    const EVENT_PROFILE_WEATHER = {
+      small: { wind: 14, gust: 22, visibility: 6, ceiling: 3500, wx: "VCSH" },
+      medium: { wind: 22, gust: 34, visibility: 2, ceiling: 1200, wx: "-TSRA" },
+      large: { wind: 30, gust: 48, visibility: 0.5, ceiling: 500, wx: "+TSRA SQ" },
+    };
 
     const form = document.getElementById("assessForm");
+    const aircraftPresetSelect = document.getElementById("aircraft_preset");
+    const customAircraftPanel = document.getElementById("customAircraftPanel");
+    const customAircraftFields = document.getElementById("customAircraftFields");
     const spaceCoastDemoBtn = document.getElementById("spaceCoastDemoBtn");
     const overlapDemoBtn = document.getElementById("overlapDemoBtn");
     const telemetryBanner = document.getElementById("telemetryBanner");
@@ -523,6 +575,15 @@
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
 
+    function syncCustomAircraftForm() {
+      const isCustom = aircraftPresetSelect.value === "custom";
+      customAircraftPanel.classList.toggle("hidden", !isCustom);
+      customAircraftFields.disabled = !isCustom;
+    }
+
+    aircraftPresetSelect.addEventListener("change", syncCustomAircraftForm);
+    syncCustomAircraftForm();
+
     let lastAssessment = null;
     let liveMetarsByStation = null;
     let pickMode = null;
@@ -530,9 +591,11 @@
     let isPlaying = false;
     let playTimerId = null;
     let selectedOptionId = null;
+    let committedOptionId = null;
 
     // Interactive trajectory state ("Oregon Trail" branching)
     let activeWaypoints = [];
+    let activeDestinationPoint = null;
     let activeRouteDecisionMinute = 0;
     let activeRouteStartMinute = 0;
     let flownTrail = [];
@@ -544,7 +607,8 @@
 
     let effectiveTotalMinutes = 0;
     let extraFlightMinutes = 0;
-    let holdMinutesAccum = 0;
+    let airborneHoldMinutesAccum = 0;
+    let holdReassessmentMinute = null;
 
     function getSimulationStepMinutes() {
       return Math.max(
@@ -697,30 +761,320 @@
         getEventSnapshotAtMinute(ev, midMinute)
       );
 
-      const includeAddedTimeBattery = (entry, score) => {
-        const addedMinutes = Math.max(0, extraFlightMinutes + holdMinutesAccum);
-        const baseBattery = Number(baseEntry.risk?.metrics?.arrival_battery_pct);
-        const extraBurnPct =
-          addedMinutes > 0
-            ? Number(
-                (
-                  addedMinutes *
-                  (0.32 + Math.max(0, Number(score) || 0) * 0.002)
-                ).toFixed(1)
-              )
-            : 0;
-        const adjustedBatteryPct = Number.isFinite(baseBattery)
-          ? Math.max(0, Number((baseBattery - extraBurnPct).toFixed(1)))
-          : null;
+      const baseTotalMinutes =
+        Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
+      const actionThreshold =
+        Number(lastAssessment?.simulation?.action_threshold) || 50;
+      const addedMinutes = Math.max(0, effectiveTotalMinutes - baseTotalMinutes);
+      const getCurrentBatteryPct = (score, headwindOverride = null) => {
+        const aircraft = lastAssessment?.aircraft;
+        const rangeNm = Number(aircraft?.battery_range_nm);
+        const cruiseSpeedKt = Number(aircraft?.cruise_speed_kt);
+        const flownNm = Number(baseEntry.flown_nm);
+        const staleTelemetry = baseEntry.risk?.triggers?.includes(
+          "STALE_OR_MISSING_TELEMETRY"
+        );
+        if (
+          staleTelemetry ||
+          !Number.isFinite(rangeNm) ||
+          rangeNm <= 0 ||
+          !Number.isFinite(cruiseSpeedKt) ||
+          !Number.isFinite(flownNm)
+        ) {
+          return null;
+        }
 
+        const headwindKt = Number.isFinite(Number(headwindOverride))
+          ? Number(headwindOverride)
+          : Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
+        const effectiveGroundspeed = Math.max(cruiseSpeedKt - headwindKt, 15);
+        const flownDistanceEquivalent =
+          flownNm * (cruiseSpeedKt / effectiveGroundspeed);
+        const baseBatteryPct =
+          100 * (1 - flownDistanceEquivalent / rangeNm);
+        const airborneAddedMinutes =
+          extraFlightMinutes + airborneHoldMinutesAccum;
+        const extraBurnPct =
+          airborneAddedMinutes *
+          (0.32 + Math.max(0, Number(score) || 0) * 0.002);
+        return Math.max(
+          0,
+          Number((baseBatteryPct - extraBurnPct).toFixed(1))
+        );
+      };
+
+      const routeDistanceNm = (waypoints) => {
+        if (!Array.isArray(waypoints) || waypoints.length < 2) return 0;
+        return waypoints.reduce(
+          (total, point, index) =>
+            index === 0
+              ? total
+              : total +
+                distanceNmBetween(waypoints[index - 1], point),
+          0
+        );
+      };
+
+      const routeIntersectsActiveEvent = (
+        waypoints,
+        escapeEventId = null,
+        escapeLegSegmentCount = 0
+      ) => {
+        if (!Array.isArray(waypoints) || waypoints.length === 0) return false;
+        for (let index = 1; index < waypoints.length; index += 1) {
+          const segmentDistance = distanceNmBetween(
+            waypoints[index - 1],
+            waypoints[index]
+          );
+          const sampleCount = Math.max(1, Math.ceil(segmentDistance / 2));
+          const samples = Array.from({ length: sampleCount + 1 }, (_, sampleIndex) => {
+            const fraction = sampleIndex / sampleCount;
+            return {
+              lat:
+                waypoints[index - 1].lat +
+                (waypoints[index].lat - waypoints[index - 1].lat) * fraction,
+              lon:
+                waypoints[index - 1].lon +
+                (waypoints[index].lon - waypoints[index - 1].lon) * fraction,
+            };
+          });
+          for (let eventIndex = 0; eventIndex < activeSnaps.length; eventIndex += 1) {
+            const snap = activeSnaps[eventIndex];
+            const event = weatherEvents[eventIndex];
+            if (!snap.active) continue;
+            if (
+              event.id === escapeEventId &&
+              index - 1 < escapeLegSegmentCount
+            ) {
+              continue;
+            }
+            for (const point of samples) {
+              const distanceNm = distanceNmBetween(point, snap.currentPos);
+              if (distanceNm > snap.radiusNm + 0.5) continue;
+              const radialFactor =
+                event.strengthProfile === "epicenter"
+                  ? Math.max(
+                      0.25,
+                      1 - (Number(event.radialDecayPerNm) || 0.05) * distanceNm
+                    )
+                  : 1;
+              if (
+                event.strengthProfile !== "epicenter" ||
+                radialFactor >= 0.55
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      };
+
+      const refreshPilotOptions = (sourceOptions, score) => {
+        if (!Array.isArray(sourceOptions)) return [];
+        const aircraft = lastAssessment?.aircraft;
+        const rangeNm = Number(aircraft?.battery_range_nm);
+        const cruiseSpeedKt = Number(aircraft?.cruise_speed_kt);
+        const reservePct = Number(aircraft?.min_reserve_pct);
+        const currentBatteryPct = getCurrentBatteryPct(score);
+        const flownNm = Number(baseEntry.flown_nm) || 0;
+        const airborne = flownNm > 0.1;
+        const currentDestination = activeDestinationPoint || destPoint;
+
+        return sourceOptions.filter(Boolean).map((option) => {
+          let kind = option.kind;
+          if (kind === "ground_hold" && airborne) kind = "hold";
+          if (kind === "hold" && !airborne) kind = "ground_hold";
+
+          let routeWaypoints = Array.isArray(option.route_waypoints)
+            ? option.route_waypoints.map((point) => ({
+                lat: point.lat,
+                lon: point.lon,
+              }))
+            : null;
+          if (routeWaypoints?.length >= 2) {
+            routeWaypoints[0] = { lat: pos.lat, lon: pos.lon };
+          }
+          if ((kind === "hold" || kind === "ground_hold") && !routeWaypoints) {
+            routeWaypoints = [
+              { lat: pos.lat, lon: pos.lon },
+              { lat: currentDestination.lat, lon: currentDestination.lon },
+            ];
+          }
+
+          let candidateDistanceNm =
+            routeWaypoints?.length >= 2
+              ? routeDistanceNm(routeWaypoints)
+              : distanceNmBetween(pos, currentDestination);
+          if (option.kind === "skirt" && !routeWaypoints) {
+            candidateDistanceNm += Math.max(
+              0,
+              Number(option.extra_distance_nm) || 0
+            );
+          }
+
+          let projectedBatteryPct = null;
+          let feasible = false;
+          let pathIntersectsHazard = false;
+          if (kind === "ground_hold") {
+            feasible = true;
+            if (
+              currentBatteryPct !== null &&
+              Number.isFinite(rangeNm) &&
+              rangeNm > 0 &&
+              Number.isFinite(cruiseSpeedKt)
+            ) {
+              const headwindKt =
+                Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
+              const effectiveGroundspeed = Math.max(
+                cruiseSpeedKt - headwindKt,
+                15
+              );
+              const routeBurnPct =
+                (candidateDistanceNm *
+                  (cruiseSpeedKt / effectiveGroundspeed) *
+                  100) /
+                rangeNm;
+              projectedBatteryPct = Math.max(
+                0,
+                Number((currentBatteryPct - routeBurnPct).toFixed(1))
+              );
+            }
+          } else if (
+            currentBatteryPct !== null &&
+            Number.isFinite(rangeNm) &&
+            rangeNm > 0 &&
+            Number.isFinite(cruiseSpeedKt) &&
+            Number.isFinite(reservePct)
+          ) {
+            const headwindKt = Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
+            const effectiveGroundspeed = Math.max(
+              cruiseSpeedKt - headwindKt,
+              15
+            );
+            const routeBurnPct =
+              (candidateDistanceNm *
+                (cruiseSpeedKt / effectiveGroundspeed) *
+                100) /
+              rangeNm;
+            const optionExtraMinutes =
+              kind === "hold"
+                ? Math.max(1, Number(option.extra_minutes) || step)
+                : Math.max(0, Number(option.extra_minutes) || 0);
+            const extraBurnPct =
+              optionExtraMinutes *
+              (0.32 + Math.max(0, Number(score) || 0) * 0.002);
+            projectedBatteryPct = Math.max(
+              0,
+              Number(
+                (currentBatteryPct - routeBurnPct - extraBurnPct).toFixed(1)
+              )
+            );
+            pathIntersectsHazard =
+              kind !== "hold" &&
+              routeIntersectsActiveEvent(
+                routeWaypoints,
+                option.escape_event_id,
+                Number(option.escape_leg_segment_count) || 0
+              );
+            feasible =
+              kind !== "risky_direct" &&
+              projectedBatteryPct >= reservePct &&
+              !pathIntersectsHazard;
+          }
+
+          const holdMinutes = Math.max(
+            1,
+            Number(option.extra_minutes) || step
+          );
+          const title =
+            kind === "ground_hold"
+              ? `Hold on Ground (${holdMinutes} min)`
+              : kind === "hold"
+              ? `Hold and Reassess (${holdMinutes} min)`
+              : option.title;
+          const sourceDetail = String(option.detail || "");
+          const liveWeatherNote =
+            sourceDetail.match(/ · Live [^.]+\.?/i)?.[0] || "";
+          const alternateName =
+            kind === "divert" && sourceDetail.includes(" is ~")
+              ? sourceDetail.split(" is ~")[0]
+              : option.title;
+          const hazardNote = pathIntersectsHazard
+            ? " Candidate route intersects a modeled high-intensity event."
+            : "";
+          const corridorNote =
+            option.id === "thread_gap"
+              ? " Route crosses the modeled lower-intensity midpoint and arcs around the downstream cell; this is illustrative, not a real-world safety assessment."
+              : "";
+          const detail =
+            kind === "ground_hold"
+              ? "Wait on the ground, then reassess before departure. Ground holding does not consume airborne battery."
+              : kind === "hold"
+              ? projectedBatteryPct === null
+                ? "Remain at the current position and reassess; battery reserve cannot be verified."
+                : `Remain at the current position for ${holdMinutes} min, then complete the route; projected battery ${projectedBatteryPct}% (reserve ${reservePct}%).`
+              : kind === "risky_direct"
+              ? `Maintains the direct track through the hazard; projected battery ${projectedBatteryPct ?? "?"}%. High exposure to gusts, crosswind, or convection.`
+              : projectedBatteryPct === null
+              ? `${option.title}: battery reserve cannot be verified from the current telemetry.`
+              : kind === "divert"
+              ? `${alternateName}: divert leg ~${option.divert_leg_nm ?? "?"} NM (+${option.extra_minutes || 0} min); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${liveWeatherNote}${hazardNote}`
+              : kind === "skirt"
+              ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min at ${option.avg_groundspeed_kt ?? "?"} kt avg GS, relative speed ${option.avg_relative_speed_kt ?? "?"} kt); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${corridorNote}${hazardNote}`
+              : kind === "return"
+              ? `Return leg ~${option.return_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes || "?"} min); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${hazardNote}`
+              : kind === "escape"
+              ? `Estimated cell exit in ${option.escape_exit_minutes ?? "?"} min at ~${option.relative_exit_speed_kt ?? "?"} kt relative separation using a simplified moving-cell model; projected battery ${projectedBatteryPct}% (reserve ${reservePct}%). Not a real-world escape guarantee.${hazardNote}`
+              : `${option.title}: projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${
+                  hazardNote
+                }`;
+
+          return {
+            ...option,
+            kind,
+            title,
+            feasible,
+            resulting_battery_pct: projectedBatteryPct,
+            route_waypoints: routeWaypoints,
+            detail,
+          };
+        });
+      };
+
+      const includeAddedTimeBattery = (entry, score) => {
+        const options = refreshPilotOptions(
+          entry.risk?.pilot_options?.filter(
+            (option) =>
+              option.kind !== "monitor" || Number(score) < actionThreshold
+          ),
+          score
+        );
+        const preferredId = entry.risk?.optimal_decision?.id;
+        const preferredOption =
+          options.find((option) => option.id === preferredId && option.feasible) ||
+          options.find((option) => option.feasible) ||
+          null;
         return {
           ...entry,
           added_minutes: addedMinutes,
-          adjusted_battery_pct: adjustedBatteryPct,
+          adjusted_battery_pct: getCurrentBatteryPct(score),
+          risk: {
+            ...entry.risk,
+            pilot_options: options,
+            optimal_decision: preferredOption
+              ? {
+                  id: preferredOption.id,
+                  title: preferredOption.title,
+                  kind: preferredOption.kind,
+                  reason: preferredOption.detail,
+                }
+              : null,
+          },
         };
       };
 
-      const getDynamicPilotOptions = () => {
+      const getDynamicPilotOptions = (riskScore = baseEntry.risk?.score) => {
         const baseOptions = baseEntry.risk?.pilot_options;
         const sourceRisk =
           Array.isArray(baseOptions) && baseOptions.length > 0
@@ -744,32 +1098,69 @@
             return { ...option, route_waypoints: routeWaypoints };
           });
 
+        const holdMinutes = getSimulationStepMinutes();
+        const currentDestination = activeDestinationPoint || destPoint;
+        const isAirborne = Number(baseEntry.flown_nm) > 0.1;
         if (options.length === 0) {
-          const holdMinutes = getSimulationStepMinutes();
           options.push({
-            id: "dynamic_event_hold",
-            kind: "hold",
-            title: "Hold and Reassess",
-            feasible: true,
+            id: isAirborne ? "airborne_hold" : "ground_hold",
+            kind: isAirborne ? "hold" : "ground_hold",
+            title: isAirborne
+              ? `Hold and Reassess (${holdMinutes} min)`
+              : `Hold on Ground (${holdMinutes} min)`,
+            feasible: false,
             extra_minutes: holdMinutes,
-            resulting_battery_pct:
-              baseEntry.risk?.metrics?.arrival_battery_pct ?? null,
             route_waypoints: [
               { lat: pos.lat, lon: pos.lon },
-              { lat: destPoint.lat, lon: destPoint.lon },
+              { lat: currentDestination.lat, lon: currentDestination.lon },
             ],
             detail:
               "The active route intersects a localized weather event; hold and reassess before continuing.",
           });
         }
 
+        if (
+          isAirborne &&
+          !options.some((option) => option.kind === "return")
+        ) {
+          const returnDistance = distanceNmBetween(pos, originPoint);
+          const cruiseSpeed = Number(lastAssessment?.aircraft?.cruise_speed_kt) || 1;
+          options.push({
+            id: "return_to_origin",
+            kind: "return",
+            title: "Return to Origin",
+            feasible: false,
+            extra_minutes: 0,
+            remaining_flight_minutes:
+              Math.max(
+                1,
+                Math.ceil(
+                  (returnDistance / Math.max(cruiseSpeed, 15) * 60) /
+                    holdMinutes
+                ) * holdMinutes
+              ),
+            route_waypoints: [
+              { lat: pos.lat, lon: pos.lon },
+              { lat: originPoint.lat, lon: originPoint.lon },
+            ],
+            detail: "Return to the departure point via the shortest direct route.",
+          });
+        }
+
         const sourceOptimalId = sourceRisk?.optimal_decision?.id;
-        const optimalDecision =
+        const preferredOption =
           options.find((option) => option.id === sourceOptimalId) ||
           options[0] ||
           null;
+        const refreshedOptions = refreshPilotOptions(options, riskScore);
+        const optimalDecision =
+          refreshedOptions.find(
+            (option) => option.id === preferredOption?.id && option.feasible
+          ) ||
+          refreshedOptions.find((option) => option.feasible) ||
+          null;
         return {
-          options,
+          options: refreshedOptions,
           optimalDecision: optimalDecision
             ? {
                 id: optimalDecision.id,
@@ -790,7 +1181,21 @@
           ? distanceNmBetween(pos, midSnaps[idx].currentPos)
           : Infinity;
         if (dNow <= snap.radiusNm || dMid <= (midSnaps[idx]?.radiusNm ?? 0)) {
-          hitting.push({ ev, snap, distNm: Math.min(dNow, dMid) });
+          const distNm = Math.min(dNow, dMid);
+          const radialFactor =
+            ev.strengthProfile === "epicenter"
+              ? Math.max(
+                  0.25,
+                  1 - (Number(ev.radialDecayPerNm) || 0.05) * distNm
+                )
+              : 1;
+          hitting.push({
+            ev,
+            snap,
+            distNm,
+            radialFactor,
+            intensity: radialFactor * snap.lifeDecayRatio,
+          });
         }
       });
 
@@ -821,36 +1226,115 @@
         }, 0);
       }
 
-      hitting.sort((a, b) => a.distNm - b.distNm);
+      hitting.sort((a, b) => b.intensity - a.intensity);
       const primary = hitting[0];
+      const presetWeather =
+        EVENT_PROFILE_WEATHER[primary.ev.presetKey] ||
+        EVENT_PROFILE_WEATHER.medium;
+      const baseWind = primary.ev.useCustomWind
+        ? Number(primary.ev.windKt) || 0
+        : presetWeather.wind;
       const baseGust = primary.ev.useCustomWind
-        ? Math.max(primary.ev.windKt || 22, (primary.ev.windKt || 22) * 1.45)
-        : primary.ev.presetKey === "large"
-        ? 48
-        : primary.ev.presetKey === "small"
-        ? 22
-        : 34;
+        ? Math.max(
+            baseWind,
+            baseWind * (presetWeather.wind > 0 ? presetWeather.gust / presetWeather.wind : 1)
+          )
+        : presetWeather.gust;
+      const radialFactor = primary.radialFactor;
+      const windKt = baseWind * primary.intensity;
+      const gustKt = Math.max(windKt, baseGust * primary.intensity);
+      const windDirection = Number(primary.ev.headingDeg) || 0;
+      const currentHeading =
+        activeWaypoints?.length >= 2
+          ? bearingDegBetween(pos, activeWaypoints[1])
+          : Number(headingInput.value) || 65;
+      const windAngle =
+        ((windDirection - currentHeading) * Math.PI) / 180;
+      const headwindKt = windKt * Math.cos(windAngle);
+      const crosswindKt = Math.abs(gustKt * Math.sin(windAngle));
+      const aircraft = lastAssessment?.aircraft;
+      let visibility = presetWeather.visibility;
+      let ceiling = presetWeather.ceiling;
+      if (radialFactor < 0.6) {
+        visibility = Math.min(10, visibility + (1 - radialFactor) * 4);
+        ceiling = Math.min(
+          10000,
+          ceiling + (1 - radialFactor) * 2000
+        );
+      }
 
-      const radialFactor =
-        primary.ev.strengthProfile === "epicenter"
-          ? Math.max(0.25, 1.0 - (primary.ev.radialDecayPerNm || 0.05) * primary.distNm)
-          : 1.0;
-      const effGust = Math.round(baseGust * primary.snap.lifeDecayRatio * radialFactor);
-      const overlapBonus = hitting.length > 1 ? 15 : 0;
-      const estimatedScore = Math.min(
-        100,
-        Math.round(effGust * 1.85 + overlapBonus)
+      let score = 0;
+      const dynamicTriggers = [];
+      if (gustKt >= Number(aircraft?.max_gust_kt)) {
+        score += 45;
+        dynamicTriggers.push("GUST_EXCEEDS_LIMIT");
+      } else if (gustKt >= Number(aircraft?.max_gust_kt) * 0.8) {
+        score += 20;
+        dynamicTriggers.push("GUST_CAUTION");
+      }
+      if (crosswindKt >= Number(aircraft?.max_crosswind_kt)) {
+        score += 35;
+        dynamicTriggers.push("CROSSWIND_EXCEEDS_LIMIT");
+      }
+      const ifrCertified = Boolean(aircraft?.ifr_certified);
+      if (
+        visibility < (ifrCertified ? 1 : 3) ||
+        ceiling < (ifrCertified ? 500 : 1000)
+      ) {
+        score += 35;
+        dynamicTriggers.push("BELOW_WEATHER_MINIMUMS");
+      }
+      const wxString =
+        radialFactor < 0.45 ? "" : presetWeather.wx;
+      if (
+        wxString.includes("TS") ||
+        wxString.includes("SQ") ||
+        wxString.includes("GR")
+      ) {
+        score += Math.round(50 * primary.intensity);
+        dynamicTriggers.push("CONVECTIVE_HAZARD");
+      }
+      const effectiveGroundspeed = Math.max(
+        Number(aircraft?.cruise_speed_kt) - headwindKt,
+        15
       );
-      const matchingBaselineEvent =
-        hitting.some(({ ev }) => ev.id === baseEntry.intersecting_event_id)
-          ? Number(baseEntry.risk?.score) || 0
-          : 0;
-      const score = Math.max(estimatedScore, matchingBaselineEvent);
+      const currentBatteryPct = getCurrentBatteryPct(score, headwindKt);
+      const remainingDistanceNm = distanceNmBetween(
+        pos,
+        activeDestinationPoint || destPoint
+      );
+      const rangeNm = Number(aircraft?.battery_range_nm);
+      const reservePct = Number(aircraft?.min_reserve_pct);
+      let dynamicArrivalBatteryPct = null;
+      if (
+        currentBatteryPct !== null &&
+        Number.isFinite(rangeNm) &&
+        rangeNm > 0 &&
+        Number.isFinite(reservePct)
+      ) {
+        dynamicArrivalBatteryPct =
+          currentBatteryPct -
+          (remainingDistanceNm *
+            (Number(aircraft?.cruise_speed_kt) / effectiveGroundspeed) *
+            100) /
+            rangeNm;
+        if (dynamicArrivalBatteryPct < reservePct) {
+          score += 50;
+          dynamicTriggers.push("BATTERY_RESERVE_BREACH");
+        }
+      }
+      score = Math.min(score, 100);
 
       const status =
-        score > 80 ? "NO-GO / HOLD" : score > 60 ? "REROUTE / DIVERT" : "CAUTION";
+        score <= 30
+          ? "GO"
+          : score <= 60
+          ? "CAUTION"
+          : score <= 80
+          ? "REROUTE / DIVERT"
+          : "NO-GO / HOLD";
       const eventIds = hitting.map((h) => h.ev.id);
-      const { options, optimalDecision } = getDynamicPilotOptions();
+      const { options, optimalDecision } = getDynamicPilotOptions(score);
 
       return includeAddedTimeBattery({
         ...baseEntry,
@@ -864,8 +1348,25 @@
           ...baseEntry.risk,
           score,
           status,
+          triggers: dynamicTriggers,
+          metrics: {
+            ...baseEntry.risk?.metrics,
+            wind_kt: Number(windKt.toFixed(1)),
+            gust_kt: Number(gustKt.toFixed(1)),
+            crosswind_kt: Number(crosswindKt.toFixed(1)),
+            headwind_kt: Number(headwindKt.toFixed(1)),
+            vis_sm: Number(visibility.toFixed(1)),
+            ceiling_ft: Math.round(ceiling),
+            current_battery_pct: currentBatteryPct,
+            arrival_battery_pct:
+              dynamicArrivalBatteryPct === null
+                ? null
+                : Number(dynamicArrivalBatteryPct.toFixed(1)),
+          },
           action:
-            hitting.length > 1
+            score <= 30
+              ? "Modeled localized conditions remain below the configured risk thresholds."
+              : hitting.length > 1
               ? `Overlapping cells (${eventIds.join(" + ")}) encountered along track; re-evaluate skirt, gap, or divert.`
               : `Localized weather event ${primary.ev.id} intersects the active route; reassess hold, reroute, or divert options.`,
           pilot_options: options,
@@ -1018,7 +1519,8 @@
 
     function resetBranchedFlightState() {
       extraFlightMinutes = 0;
-      holdMinutesAccum = 0;
+      airborneHoldMinutesAccum = 0;
+      holdReassessmentMinute = null;
       effectiveTotalMinutes = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
       timeSlider.max = effectiveTotalMinutes;
       stopPlayback();
@@ -1028,8 +1530,10 @@
       playbackMinuteHistory = [];
       trailByMinute.clear();
       selectedOptionId = null;
+      committedOptionId = null;
       activeRouteDecisionMinute = 0;
       activeRouteStartMinute = 0;
+      activeDestinationPoint = { ...destPoint };
       activeWaypoints = [
         { lat: originPoint.lat, lon: originPoint.lon },
         { lat: destPoint.lat, lon: destPoint.lon },
@@ -1038,6 +1542,10 @@
       flownTrail = [{ lat: originPoint.lat, lon: originPoint.lon }];
       flownTrailLine.setLatLngs([]);
       routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
+      destMarker.setLatLng([destPoint.lat, destPoint.lon]);
+      destMarker.setPopupContent(
+        `Destination: ${destPoint.name || destPoint.code || "Selected"}`
+      );
       decisionPromptPanel.classList.add("hidden");
       decisionPromptPanel.innerHTML = "";
     }
@@ -1325,6 +1833,8 @@
     });
 
     spaceCoastDemoBtn.addEventListener("click", () => {
+      aircraftPresetSelect.value = "regional_ctol";
+      syncCustomAircraftForm();
       originSelect.value = "KCOI";
       destSelect.value = "KLAL";
       originPoint = { ...WAYPOINT_PRESETS.KCOI, code: "KCOI" };
@@ -1343,8 +1853,8 @@
           strengthProfile: "epicenter",
           radialDecayPerNm: 0.05,
           useCustomWind: false,
-          lat: 28.18,
-          lon: -81.18,
+          lat: 28.2126,
+          lon: -81.0813,
           headingDeg: 285,
           speedKt: 16,
           startMinute: 0,
@@ -1363,6 +1873,8 @@
     });
 
     overlapDemoBtn.addEventListener("click", () => {
+      aircraftPresetSelect.value = "regional_ctol";
+      syncCustomAircraftForm();
       originSelect.value = "KTPA";
       destSelect.value = "KMCO";
       originPoint = { ...WAYPOINT_PRESETS.KTPA, code: "KTPA" };
@@ -1373,46 +1885,46 @@
       simStepSelect.value = "5";
       manualRouteOverride.checked = false;
 
-      // Two nearby cells with a narrow corridor gap so gap-threading & skirt clearance are tested
+      // Enlarged epicenter cells overlap; the route encounters a stronger core and a weaker overlap corridor.
       weatherEvents = [
         {
           id: "WX-N",
           presetKey: "medium",
           shape: "cylinder",
           strengthProfile: "epicenter",
-          radialDecayPerNm: 0.05,
+          radialDecayPerNm: 0.09,
           useCustomWind: false,
-          lat: 28.34,
-          lon: -81.88,
+          lat: 28.16,
+          lon: -82.04,
           headingDeg: 110,
-          speedKt: 10,
+          speedKt: 8,
           startMinute: 0,
           durationMinutes: 35,
-          startRadiusNm: 6,
-          endRadiusNm: 6,
+          startRadiusNm: 8.5,
+          endRadiusNm: 8.5,
         },
         {
           id: "WX-S",
           presetKey: "medium",
           shape: "cylinder",
           strengthProfile: "epicenter",
-          radialDecayPerNm: 0.05,
+          radialDecayPerNm: 0.09,
           useCustomWind: false,
-          lat: 28.05,
-          lon: -81.84,
-          headingDeg: 70,
-          speedKt: 10,
+          lat: 28.18,
+          lon: -81.73,
+          headingDeg: 290,
+          speedKt: 8,
           startMinute: 0,
           durationMinutes: 35,
-          startRadiusNm: 6,
-          endRadiusNm: 6,
+          startRadiusNm: 8.5,
+          endRadiusNm: 8.5,
         },
       ];
       eventCounter = 3;
       syncRouteVisualsAndMetrics();
       renderEventList();
       renderWeatherOverlays();
-      map.setView([28.2, -81.88], 8);
+      map.setView([28.2, -81.9], 8);
       form.requestSubmit();
     });
 
@@ -1483,6 +1995,21 @@
       };
     }
 
+    function lightenHexColor(hex, amount) {
+      const clean = hex.replace("#", "");
+      const channels = [0, 2, 4].map((offset) =>
+        parseInt(clean.slice(offset, offset + 2), 16)
+      );
+      const mix = Math.max(0, Math.min(1, amount));
+      return `#${channels
+        .map((channel) =>
+          Math.round(channel + (255 - channel) * mix)
+            .toString(16)
+            .padStart(2, "0")
+        )
+        .join("")}`;
+    }
+
     function renderWeatherOverlays() {
       weatherOverlayGroup.clearLayers();
 
@@ -1522,13 +2049,55 @@
           { color: palette.stroke, weight: 2 }
         ).addTo(weatherOverlayGroup);
 
-        L.circle([snap.currentPos.lat, snap.currentPos.lon], {
-          radius: snap.radiusNm * 1852,
-          color: palette.stroke,
-          weight: snap.active ? 2.5 : 1.5,
-          fillColor: palette.fill,
-          fillOpacity: snap.expired ? 0.05 : snap.active ? 0.28 : 0.12,
-        }).addTo(weatherOverlayGroup);
+        const eventOpacity = snap.expired ? 0.05 : snap.active ? 0.28 : 0.12;
+        if (ev.strengthProfile === "epicenter") {
+          const bandCount = 8;
+          for (let band = bandCount; band >= 1; band -= 1) {
+            const radiusFraction = band / bandCount;
+            const radialFactor = Math.max(
+              0.25,
+              1 -
+                (Number(ev.radialDecayPerNm) || 0.05) *
+                  snap.radiusNm *
+                  radiusFraction
+            );
+            const effectiveStrength = radialFactor * snap.lifeDecayRatio;
+            const bandColor = lightenHexColor(
+              palette.fill,
+              1 - effectiveStrength
+            );
+            L.circle([snap.currentPos.lat, snap.currentPos.lon], {
+              radius: snap.radiusNm * radiusFraction * 1852,
+              color: bandColor,
+              weight: 0,
+              fillColor: bandColor,
+              fillOpacity: eventOpacity,
+              interactive: false,
+            }).addTo(weatherOverlayGroup);
+          }
+          L.circle([snap.currentPos.lat, snap.currentPos.lon], {
+            radius: snap.radiusNm * 1852,
+            color: palette.stroke,
+            weight: snap.active ? 2.5 : 1.5,
+            fillOpacity: 0,
+            interactive: true,
+          })
+            .addTo(weatherOverlayGroup)
+            .bindTooltip(
+              `${ev.id} intensity fades outward from its epicenter · R=${snap.radiusNm.toFixed(
+                1
+              )} NM`,
+              { sticky: true }
+            );
+        } else {
+          L.circle([snap.currentPos.lat, snap.currentPos.lon], {
+            radius: snap.radiusNm * 1852,
+            color: palette.stroke,
+            weight: snap.active ? 2.5 : 1.5,
+            fillColor: palette.fill,
+            fillOpacity: eventOpacity,
+          }).addTo(weatherOverlayGroup);
+        }
 
         L.circleMarker([ev.lat, ev.lon], {
           radius: 6,
@@ -1718,46 +2287,86 @@
       });
     }
 
-function applyPilotDecision(opt, currentPos) {
-      if (!opt) return;
+    function applyPilotDecision(opt, currentPos) {
+      if (!opt || (opt.feasible === false && opt.kind !== "risky_direct")) return;
       selectedOptionId = opt.id;
+      committedOptionId = opt.id;
 
       const step = getSimulationStepMinutes();
       const baseTotalMin = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
-      const deltaMin = Math.max(0, Number(opt.extra_minutes) || (opt.kind === "hold" ? step : 0));
+      const isHold = opt.kind === "hold" || opt.kind === "ground_hold";
+      const deltaMin = Math.max(
+        0,
+        Number(opt.extra_minutes) || (isHold ? step : 0)
+      );
 
       activeRouteDecisionMinute = currentSimMinute;
-      if (opt.kind === "hold") {
-        holdMinutesAccum += deltaMin;
+      if (isHold) {
+        if (opt.kind === "hold") {
+          airborneHoldMinutesAccum += deltaMin;
+        }
+        holdReassessmentMinute = currentSimMinute + deltaMin;
         activeWaypoints = [
           { lat: currentPos.lat, lon: currentPos.lon },
-          { lat: destPoint.lat, lon: destPoint.lon },
+          {
+            lat: (activeDestinationPoint || destPoint).lat,
+            lon: (activeDestinationPoint || destPoint).lon,
+          },
         ];
         activeRouteStartMinute = currentSimMinute + deltaMin;
+        effectiveTotalMinutes =
+          Math.max(currentSimMinute, effectiveTotalMinutes || baseTotalMin) +
+          deltaMin;
+      } else if (opt.kind === "return") {
+        holdReassessmentMinute = null;
+        activeDestinationPoint = { ...originPoint };
+        activeWaypoints = Array.isArray(opt.route_waypoints)
+          ? opt.route_waypoints.map((point) => ({
+              lat: point.lat,
+              lon: point.lon,
+            }))
+          : [
+              { lat: currentPos.lat, lon: currentPos.lon },
+              { lat: originPoint.lat, lon: originPoint.lon },
+            ];
+        activeWaypoints[0] = { lat: currentPos.lat, lon: currentPos.lon };
+        activeRouteStartMinute = currentSimMinute;
+        effectiveTotalMinutes =
+          currentSimMinute +
+          Math.max(1, Number(opt.remaining_flight_minutes) || step);
       } else {
+        holdReassessmentMinute = null;
         extraFlightMinutes += deltaMin;
         if (Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2) {
-          activeWaypoints = opt.route_waypoints.map((p) => ({ lat: p.lat, lon: p.lon }));
+          activeWaypoints = opt.route_waypoints.map((point) => ({
+            lat: point.lat,
+            lon: point.lon,
+          }));
           activeWaypoints[0] = { lat: currentPos.lat, lon: currentPos.lon };
-          const lastWp = activeWaypoints[activeWaypoints.length - 1];
+          const lastWaypoint = activeWaypoints[activeWaypoints.length - 1];
+          activeDestinationPoint = { ...lastWaypoint };
           if (opt.kind === "divert") {
-            destPoint = {
+            activeDestinationPoint = {
               code: "DIVERT",
               name: opt.title.replace(/^Divert to\s+/i, "Alternate "),
-              lat: lastWp.lat,
-              lon: lastWp.lon,
+              lat: lastWaypoint.lat,
+              lon: lastWaypoint.lon,
             };
-            destMarker.setLatLng([destPoint.lat, destPoint.lon]);
-            destMarker.setPopupContent(`Divert Target: ${destPoint.name}`);
+            destMarker.setLatLng([
+              activeDestinationPoint.lat,
+              activeDestinationPoint.lon,
+            ]);
+            destMarker.setPopupContent(
+              `Divert Target: ${activeDestinationPoint.name}`
+            );
           }
         }
         activeRouteStartMinute = currentSimMinute;
+        effectiveTotalMinutes =
+          Math.max(currentSimMinute, effectiveTotalMinutes || baseTotalMin) +
+          deltaMin;
       }
 
-      effectiveTotalMinutes = Math.max(
-        baseTotalMin,
-        baseTotalMin + extraFlightMinutes + holdMinutesAccum
-      );
       timeSlider.max = effectiveTotalMinutes;
 
       for (const minute of trailByMinute.keys()) {
@@ -1765,20 +2374,19 @@ function applyPilotDecision(opt, currentPos) {
           trailByMinute.delete(minute);
         }
       }
-      routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
+      routeLine.setLatLngs(activeWaypoints.map((point) => [point.lat, point.lon]));
       pendingPrompt = null;
-      decisionPromptPanel.classList.add("hidden");
-      decisionPromptPanel.innerHTML = "";
       updateAircraftMarkerAtTime(currentSimMinute, false);
     }
 
     function showDecisionPromptIfNeeded(entry, aircraftPos, fromPlayback) {
       const sim = lastAssessment?.simulation;
       const threshold = sim?.action_threshold ?? DEFAULT_ACTION_THRESHOLD;
+      const options = Array.isArray(entry.risk.pilot_options)
+        ? entry.risk.pilot_options
+        : [];
       const clearPendingPrompt = () => {
         pendingPrompt = null;
-        decisionPromptPanel.classList.add("hidden");
-        decisionPromptPanel.innerHTML = "";
       };
       const eventKey =
         Array.isArray(entry.active_event_ids) && entry.active_event_ids.length > 0
@@ -1789,9 +2397,22 @@ function applyPilotDecision(opt, currentPos) {
       const statusBand =
         entry.risk.score > 80 ? "NOGO" : entry.risk.score > 60 ? "REROUTE" : "CAUTION";
       const triggerKey = `${eventKey}:${statusBand}`;
-      const hasPilotOptions =
-        Array.isArray(entry.risk.pilot_options) && entry.risk.pilot_options.length > 0;
+      const hasPilotOptions = options.length > 0;
       const meetsPromptThreshold = entry.risk.score >= threshold && hasPilotOptions;
+
+      if (
+        holdReassessmentMinute !== null &&
+        entry.time_minute >= holdReassessmentMinute
+      ) {
+        const heldTriggerKey =
+          pendingPrompt?.triggerKey || activeDecisionTriggerKey;
+        if (heldTriggerKey) {
+          decidedTriggersByMinute.delete(heldTriggerKey);
+        }
+        activeDecisionTriggerKey = null;
+        clearPendingPrompt();
+        holdReassessmentMinute = null;
+      }
 
       if (!meetsPromptThreshold) {
         if (activeDecisionTriggerKey) {
@@ -1799,10 +2420,7 @@ function applyPilotDecision(opt, currentPos) {
           activeDecisionTriggerKey = null;
         }
         clearPendingPrompt();
-        return;
-      }
-
-      if (activeDecisionTriggerKey !== triggerKey) {
+      } else if (activeDecisionTriggerKey !== triggerKey) {
         if (activeDecisionTriggerKey) {
           decidedTriggersByMinute.delete(activeDecisionTriggerKey);
         }
@@ -1812,7 +2430,7 @@ function applyPilotDecision(opt, currentPos) {
         }
       }
 
-      if (!decidedTriggersByMinute.has(triggerKey)) {
+      if (meetsPromptThreshold && !decidedTriggersByMinute.has(triggerKey)) {
         decidedTriggersByMinute.set(triggerKey, entry.time_minute);
         if (fromPlayback && pauseOnDecisionCheck.checked) {
           stopPlayback();
@@ -1822,39 +2440,93 @@ function applyPilotDecision(opt, currentPos) {
           aircraftPos,
           entry,
         };
+      } else if (
+        meetsPromptThreshold &&
+        pendingPrompt?.triggerKey === triggerKey
+      ) {
+        pendingPrompt = { ...pendingPrompt, aircraftPos, entry };
+      } else if (!meetsPromptThreshold) {
+        clearPendingPrompt();
+      }
 
-        const optimalId = entry.risk.optimal_decision?.id || null;
-        const buttonsHtml = entry.risk.pilot_options
+      const isPrompt =
+        meetsPromptThreshold && pendingPrompt?.triggerKey === triggerKey;
+      const optimalId = entry.risk.optimal_decision?.id || null;
+      const buttonsHtml = options
           .map((opt) => {
             const isOpt = opt.id === optimalId;
-            return `<button type="button" class="${
-              isOpt ? "selected-route-btn" : ""
-            }" data-commit-opt="${opt.id}">${opt.title}${
-              isOpt ? " (Optimal)" : ""
-            } · ${opt.resulting_battery_pct ?? "?"}% bat</button>`;
+            const isSelected = opt.id === committedOptionId;
+            const mayOverride = opt.kind === "risky_direct";
+            const disabled = opt.feasible === false && !mayOverride;
+            const batteryText =
+              opt.resulting_battery_pct !== null &&
+              opt.resulting_battery_pct !== undefined
+                ? `${opt.resulting_battery_pct}% bat`
+                : "battery unknown";
+            return `
+              <div class="option-card ${isOpt ? "optimal" : ""}">
+                <div>
+                  <strong>${opt.title}</strong>
+                  ${isOpt ? '<span class="badge opt">OPTIMAL</span>' : ""}
+                  <span class="badge ${opt.feasible ? "ok" : "warn"}">${
+                    opt.feasible
+                      ? "Feasible"
+                      : mayOverride
+                      ? "Explicit Risk Override"
+                      : "Not Feasible"
+                  }</span>
+                  <div class="hint" style="margin-top:0.2rem;">${opt.detail || ""}</div>
+                </div>
+                <button
+                  type="button"
+                  class="${isSelected ? "selected-route-btn" : ""}"
+                  data-commit-opt="${opt.id}"
+                  ${disabled ? "disabled" : ""}
+                >${isSelected ? "Chosen" : "Choose"} · ${batteryText}${
+                  isOpt ? " · Optimal" : ""
+                }</button>
+              </div>
+            `;
           })
           .join("");
 
+      if (options.length === 0) {
+        decisionPromptPanel.classList.add("hidden");
+        decisionPromptPanel.innerHTML = "";
+      } else {
+        const heading = isPrompt
+          ? `Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})`
+          : `Available Pilot Options — Risk ${entry.risk.score}/100 (${entry.risk.status})`;
         decisionPromptPanel.classList.remove("hidden");
         decisionPromptPanel.innerHTML = `
           <div>
-            <strong>Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})</strong>
+            <strong>${heading}</strong>
             <span class="hint"> · Source: ${entry.weather_source}</span>
             <div class="hint" style="margin-top:0.2rem;">${entry.risk.action}</div>
           </div>
-          <div class="pick-row" style="margin-top:0.5rem;">${buttonsHtml}</div>
+          <div style="margin-top:0.5rem;">${buttonsHtml}</div>
         `;
 
         decisionPromptPanel.querySelectorAll("[data-commit-opt]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const optId = btn.getAttribute("data-commit-opt");
-            const chosen = entry.risk.pilot_options.find((o) => o.id === optId);
-            const markerPos = aircraftMarker.getLatLng();
-            applyPilotDecision(chosen, {
-              lat: markerPos.lat,
-              lon: markerPos.lng,
-            });
-            if (pauseOnDecisionCheck.checked && !pendingPrompt) {
+            const chosen = options.find((option) => option.id === optId);
+            if (!chosen || (chosen.feasible === false && chosen.kind !== "risky_direct")) {
+              return;
+            }
+            if (
+              chosen.kind === "risky_direct" &&
+              !window.confirm(
+                "This option is explicitly marked high-risk and infeasible. Continue anyway?"
+              )
+            ) {
+              return;
+            }
+            const resumeAfterDecision =
+              Boolean(pendingPrompt?.triggerKey === triggerKey) &&
+              pauseOnDecisionCheck.checked;
+            applyPilotDecision(chosen, aircraftPos);
+            if (resumeAfterDecision && !pendingPrompt) {
               isPlaying = true;
               playSimBtn.textContent = "Pause";
               scheduleNextPlayStep();
@@ -1869,7 +2541,7 @@ function applyPilotDecision(opt, currentPos) {
       if (Array.isArray(sim?.timeline) && sim.timeline.length > 0) {
         const step = getSimulationStepMinutes();
         const baseTotalMin = Math.max(1, Number(sim.total_flight_minutes) || 1);
-        const totalMin = Math.max(baseTotalMin, effectiveTotalMinutes || baseTotalMin);
+        const totalMin = Math.max(1, effectiveTotalMinutes || baseTotalMin);
         timeSlider.max = totalMin;
 
         // Clamp or map step to nearest timeline entry for baseline lookup, while advancing clock cleanly
@@ -1902,8 +2574,21 @@ function applyPilotDecision(opt, currentPos) {
         if (!recordedPos) {
           recordTrailPoint(clampedMinute, pos);
         }
+        flownTrail = computeFlownTrailUpTo(clampedMinute, step);
+        flownTrailLine.setLatLngs(flownTrail.map((p) => [p.lat, p.lon]));
+        const flownDistanceNm = flownTrail.reduce(
+          (totalDistance, point, index) =>
+            index === 0
+              ? totalDistance
+              : totalDistance + distanceNmBetween(flownTrail[index - 1], point),
+          0
+        );
         const dynamicEntry = evaluateDynamicStepAtMinute(
-          { ...entry, time_minute: clampedMinute },
+          {
+            ...entry,
+            time_minute: clampedMinute,
+            flown_nm: Number(flownDistanceNm.toFixed(1)),
+          },
           pos,
           clampedMinute,
           step
@@ -1914,15 +2599,6 @@ function applyPilotDecision(opt, currentPos) {
           `Aircraft T+${clampedMinute}m (${dynamicEntry.risk.status})`
         );
 
-        flownTrail = computeFlownTrailUpTo(clampedMinute, step);
-        flownTrailLine.setLatLngs(flownTrail.map((p) => [p.lat, p.lon]));
-        const flownDistanceNm = flownTrail.reduce(
-          (totalDistance, point, index) =>
-            index === 0
-              ? totalDistance
-              : totalDistance + distanceNmBetween(flownTrail[index - 1], point),
-          0
-        );
         const evalEntry = {
           ...dynamicEntry,
           flown_nm: Number(flownDistanceNm.toFixed(1)),
@@ -1930,14 +2606,17 @@ function applyPilotDecision(opt, currentPos) {
 
         const options = evalEntry.risk.pilot_options || [];
         const optimalId = evalEntry.risk.optimal_decision?.id || null;
-        if (!selectedOptionId || !options.some((o) => o.id === selectedOptionId)) {
+        if (
+          !selectedOptionId ||
+          !options.some((o) => o.id === selectedOptionId && o.feasible)
+        ) {
           selectedOptionId = optimalId;
         }
 
         renderReroutePolylines(options, optimalId, selectedOptionId);
 
         const paceMs = stepDelayMsForScore(evalEntry.risk.score);
-        const addedMin = Math.max(0, extraFlightMinutes + holdMinutesAccum);
+        const addedMin = Math.max(0, totalMin - baseTotalMin);
         const addedText =
           addedMin > 0 ? ` · Added Time: <strong>+${addedMin}m</strong>` : "";
         const batText =
@@ -1961,20 +2640,7 @@ function applyPilotDecision(opt, currentPos) {
             : evalEntry.intersecting_event_id
             ? ` · Event: <strong>${evalEntry.intersecting_event_id}</strong>`
             : "") +
-          `<br /><span class="hint">Source: ${evalEntry.weather_source} · ${evalEntry.risk.action}</span>` +
-          renderPilotOptionsHtml(
-            options,
-            evalEntry.risk.optimal_decision,
-            selectedOptionId
-          );
-
-        stepSummary.querySelectorAll("[data-select-opt]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const optId = btn.getAttribute("data-select-opt");
-            const chosen = options.find((o) => o.id === optId);
-            applyPilotDecision(chosen, pos);
-          });
-        });
+          `<br /><span class="hint">Source: ${evalEntry.weather_source} · ${evalEntry.risk.action}</span>`;
 
         refreshLiveZonesVisuals(evalEntry.active_zone_code);
         showDecisionPromptIfNeeded(evalEntry, pos, fromPlayback);
@@ -1986,43 +2652,6 @@ function applyPilotDecision(opt, currentPos) {
       }
       renderEventList();
       renderWeatherOverlays();
-    }
-
-    function renderPilotOptionsHtml(options, optimalDecision, activeOptionId) {
-      if (!Array.isArray(options) || options.length === 0) return "";
-      const optimalId = optimalDecision?.id || null;
-
-      const cards = options
-        .map((opt) => {
-          const isOptimal = opt.id === optimalId;
-          const isSelected = opt.id === activeOptionId;
-          const hasPath =
-            Array.isArray(opt.route_waypoints) && opt.route_waypoints.length >= 2;
-          return `
-            <div class="option-card ${isOptimal ? "optimal" : ""}">
-              <div>
-                <strong>${opt.title}</strong>
-                ${isOptimal ? '<span class="badge opt">OPTIMAL</span>' : ""}
-                <span class="badge ${opt.feasible ? "ok" : "warn"}">${
-                  opt.feasible ? "Battery Feasible" : "Reserve/Hazard Risk"
-                }</span>
-                <div class="hint" style="margin-top:0.2rem;">${opt.detail}</div>
-              </div>
-              ${
-                hasPath
-                  ? `<button type="button" class="${
-                      isSelected ? "selected-route-btn" : ""
-                    }" data-select-opt="${opt.id}">${
-                      isSelected ? "Active on Map" : "Preview / Fly Path"
-                    }</button>`
-                  : ""
-              }
-            </div>
-          `;
-        })
-        .join("");
-
-      return `<div style="margin-top:0.55rem;"><strong>Pilot / Dispatcher Decision Options:</strong>${cards}</div>`;
     }
 
     timeSlider.addEventListener("input", () => {
@@ -2074,7 +2703,30 @@ function applyPilotDecision(opt, currentPos) {
       resetBranchedFlightState();
 
       const payload = {
-        aircraft_preset: document.getElementById("aircraft_preset").value,
+        aircraft_preset: aircraftPresetSelect.value,
+        custom_aircraft:
+          aircraftPresetSelect.value === "custom"
+            ? {
+                name: document.getElementById("custom_aircraft_name").value,
+                max_gust_kt: Number(
+                  document.getElementById("custom_max_gust_kt").value
+                ),
+                max_crosswind_kt: Number(
+                  document.getElementById("custom_max_crosswind_kt").value
+                ),
+                cruise_speed_kt: Number(
+                  document.getElementById("custom_cruise_speed_kt").value
+                ),
+                battery_range_nm: Number(
+                  document.getElementById("custom_energy_range_nm").value
+                ),
+                min_reserve_pct: Number(
+                  document.getElementById("custom_min_reserve_pct").value
+                ),
+                ifr_certified: document.getElementById("custom_ifr_certified")
+                  .checked,
+              }
+            : null,
         storm_preset: stormSelect.value,
         station: stationSelect.value,
         origin: originPoint,
@@ -2111,22 +2763,25 @@ function applyPilotDecision(opt, currentPos) {
 
         if (data.live_meta?.observedIso) {
           telemetryBanner.innerHTML =
-            `<strong>Prototype Decision-Aid Only:</strong> Live METARs grounded via AviationWeather.gov (Ref ${data.live_meta.station} obs: <code>${data.live_meta.observedIso}</code> · ${data.live_meta.station_count} stations active). ` +
+            `<strong>Educational simulation only:</strong> Live METAR snapshot via AviationWeather.gov (Ref ${data.live_meta.station} obs: <code>${data.live_meta.observedIso}</code> · ${data.live_meta.station_count} stations active). Weather falloff and aircraft performance/reserve estimates are simplified, not operational data. ` +
             (data.is_simulated
               ? "<strong>Simulated/canned weather cells overlaid.</strong> "
               : "") +
-            "Human pilot/dispatcher sign-off is always required.";
+            "Do not use for real-world dispatch or flight decisions.";
         } else {
           telemetryBanner.innerHTML =
-            `<strong>Prototype Decision-Aid Only:</strong> <strong>Simulated / canned corridor scenario active</strong> (deterministic rules). Human pilot/dispatcher sign-off is always required.`;
+            `<strong>Educational simulation only:</strong> <strong>Simulated / canned corridor scenario active</strong> (deterministic rules). Weather falloff and aircraft performance/reserve estimates are simplified, not operational data. Do not use for real-world dispatch or flight decisions.`;
         }
 
         if (
           Array.isArray(data.simulation?.timeline) &&
           data.simulation.timeline.length > 0
         ) {
+          effectiveTotalMinutes =
+            Number(data.simulation.total_flight_minutes) || 0;
+          activeDestinationPoint = { ...destPoint };
           timeSlider.min = 0;
-          timeSlider.max = data.simulation.total_flight_minutes;
+          timeSlider.max = effectiveTotalMinutes;
           timeSlider.step = 1;
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
@@ -2145,13 +2800,16 @@ function applyPilotDecision(opt, currentPos) {
       } catch (err) {
         lastAssessment = null;
         extraFlightMinutes = 0;
-        holdMinutesAccum = 0;
+        airborneHoldMinutesAccum = 0;
+        holdReassessmentMinute = null;
         effectiveTotalMinutes = 0;
         timeSlider.max = 0;
         timeSlider.value = 0;
         timeSlider.disabled = true;
         playSimBtn.disabled = true;
         resetFlightBtn.disabled = true;
+        decisionPromptPanel.classList.add("hidden");
+        decisionPromptPanel.innerHTML = "";
         output.textContent = `Error: ${err.message}`;
       }
     });

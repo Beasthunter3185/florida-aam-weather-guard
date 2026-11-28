@@ -49,12 +49,39 @@ export const AIRCRAFT_PRESETS = {
     ifr_certified: false,
   },
   ga_trainer_c172: {
-    name: "Cessna 172S Skyhawk (GA Flight Trainer)",
+    name: "Cessna 172S Skyhawk (Trainer Simulation)",
     max_gust_kt: 22,
     max_crosswind_kt: 15,
     cruise_speed_kt: 115,
     battery_range_nm: 420,
     min_reserve_pct: 20.0,
+    ifr_certified: true,
+  },
+  ga_trainer_c152: {
+    name: "Cessna 152 (Trainer Simulation)",
+    max_gust_kt: 18,
+    max_crosswind_kt: 12,
+    cruise_speed_kt: 107,
+    battery_range_nm: 350,
+    min_reserve_pct: 25.0,
+    ifr_certified: false,
+  },
+  ga_trainer_pa28: {
+    name: "Piper PA-28 Archer III (Trainer Simulation)",
+    max_gust_kt: 24,
+    max_crosswind_kt: 15,
+    cruise_speed_kt: 125,
+    battery_range_nm: 430,
+    min_reserve_pct: 25.0,
+    ifr_certified: true,
+  },
+  ga_trainer_da40: {
+    name: "Diamond DA40 (Trainer Simulation)",
+    max_gust_kt: 26,
+    max_crosswind_kt: 18,
+    cruise_speed_kt: 145,
+    battery_range_nm: 520,
+    min_reserve_pct: 25.0,
     ifr_certified: true,
   },
 };
@@ -227,27 +254,38 @@ export function destinationPoint(start, bearingDeg, distanceNm) {
 }
 
 export function resolveAircraft(presetKey, customAircraft) {
-  const base = AIRCRAFT_PRESETS[presetKey] || AIRCRAFT_PRESETS.evtol_joby;
+  const base = AIRCRAFT_PRESETS[presetKey] || AIRCRAFT_PRESETS.regional_ctol;
   if (!customAircraft || typeof customAircraft !== "object") {
     return { ...base };
   }
+  const customName = String(customAircraft.name || "").trim();
+  const customIfr =
+    typeof customAircraft.ifr_certified === "boolean"
+      ? customAircraft.ifr_certified
+      : base.ifr_certified;
   return {
-    name: String(customAircraft.name || base.name).slice(0, 60),
-    max_gust_kt: Math.max(1, safeNum(customAircraft.max_gust_kt, base.max_gust_kt)),
+    name: (customName || "Custom aircraft").slice(0, 60),
+    max_gust_kt: Math.min(
+      120,
+      Math.max(1, safeNum(customAircraft.max_gust_kt, base.max_gust_kt))
+    ),
     max_crosswind_kt: Math.max(
       1,
-      safeNum(customAircraft.max_crosswind_kt, base.max_crosswind_kt)
+      Math.min(60, safeNum(customAircraft.max_crosswind_kt, base.max_crosswind_kt))
     ),
-    cruise_speed_kt: Math.max(20, safeNum(customAircraft.cruise_speed_kt, base.cruise_speed_kt)),
-    battery_range_nm: Math.max(5, safeNum(customAircraft.battery_range_nm, base.battery_range_nm)),
+    cruise_speed_kt: Math.min(
+      450,
+      Math.max(20, safeNum(customAircraft.cruise_speed_kt, base.cruise_speed_kt))
+    ),
+    battery_range_nm: Math.min(
+      5000,
+      Math.max(5, safeNum(customAircraft.battery_range_nm, base.battery_range_nm))
+    ),
     min_reserve_pct: Math.min(
       80,
       Math.max(0, safeNum(customAircraft.min_reserve_pct, base.min_reserve_pct))
     ),
-    ifr_certified:
-      customAircraft.ifr_certified !== undefined
-        ? Boolean(customAircraft.ifr_certified)
-        : base.ifr_certified,
+    ifr_certified: customIfr,
   };
 }
 
@@ -388,6 +426,10 @@ export function sampleEventWeatherAtPoint(eventSnap, point) {
     eventSnap.strengthProfile === "epicenter" && radialFactor < 0.6
       ? Math.min(10000, Math.round(eventSnap.ceiling_ft + (1 - radialFactor) * 2000))
       : eventSnap.ceiling_ft;
+  const wxString =
+    eventSnap.strengthProfile === "epicenter" && radialFactor < 0.45
+      ? ""
+      : eventSnap.wxString;
 
   return {
     distNm: Number(distNm.toFixed(1)),
@@ -398,7 +440,8 @@ export function sampleEventWeatherAtPoint(eventSnap, point) {
       wdir: eventSnap.headingDeg,
       visib: visSm,
       ceiling_ft: ceilingFt,
-      wxString: eventSnap.wxString,
+      wxString,
+      intensity_factor: radialFactor,
     },
   };
 }
@@ -531,6 +574,114 @@ function calcArrivalBatteryPct({
   return { arrivalBatteryPct, effectiveGroundspeed };
 }
 
+function findCellEscape({
+  aircraftPos,
+  event,
+  aircraft,
+  destination,
+  flightHeadingDeg,
+}) {
+  const radiusNm = Math.max(0, safeNum(event?.radiusNm, 0));
+  if (!aircraftPos || !event?.position || radiusNm <= 0) return null;
+
+  const distanceToCenterNm = distanceNmBetween(aircraftPos, event.position);
+  if (distanceToCenterNm >= radiusNm) return null;
+
+  const groundSpeedKt = Math.max(15, aircraft.cruise_speed_kt * 0.85);
+  const radialBearing =
+    distanceToCenterNm > 0.1
+      ? bearingDegBetween(event.position, aircraftPos)
+      : safeNum(flightHeadingDeg, 0);
+  const destinationBearing = destination
+    ? bearingDegBetween(aircraftPos, destination)
+    : safeNum(flightHeadingDeg, 0);
+  const candidates = [
+    radialBearing,
+    destinationBearing,
+    destinationBearing - 45,
+    destinationBearing + 45,
+    radialBearing - 45,
+    radialBearing + 45,
+    radialBearing - 90,
+    radialBearing + 90,
+    0,
+    45,
+    90,
+    135,
+    180,
+    225,
+    270,
+    315,
+  ].map((bearing) => ((bearing % 360) + 360) % 360);
+
+  const latScaleNm = 60;
+  const lonScaleNm =
+    60 * Math.cos(toRad((aircraftPos.lat + event.position.lat) / 2));
+  const relativeStart = {
+    x: (aircraftPos.lon - event.position.lon) * lonScaleNm,
+    y: (aircraftPos.lat - event.position.lat) * latScaleNm,
+  };
+  const stormVelocity = {
+    x: event.speedKt * Math.sin(toRad(event.headingDeg)),
+    y: event.speedKt * Math.cos(toRad(event.headingDeg)),
+  };
+
+  let best = null;
+  for (const bearing of new Set(candidates)) {
+    const aircraftVelocity = {
+      x: groundSpeedKt * Math.sin(toRad(bearing)),
+      y: groundSpeedKt * Math.cos(toRad(bearing)),
+    };
+    const relativeVelocity = {
+      x: aircraftVelocity.x - stormVelocity.x,
+      y: aircraftVelocity.y - stormVelocity.y,
+    };
+    const a =
+      relativeVelocity.x * relativeVelocity.x +
+      relativeVelocity.y * relativeVelocity.y;
+    if (a <= 0) continue;
+
+    const b =
+      2 *
+      (relativeStart.x * relativeVelocity.x +
+        relativeStart.y * relativeVelocity.y);
+    const c =
+      relativeStart.x * relativeStart.x +
+      relativeStart.y * relativeStart.y -
+      (radiusNm + 0.5) * (radiusNm + 0.5);
+    const discriminant = b * b - 4 * a * c;
+    if (discriminant < 0) continue;
+
+    const exitHours = (-b + Math.sqrt(discriminant)) / (2 * a);
+    if (!Number.isFinite(exitHours) || exitHours <= 0) continue;
+
+    const exitMinutes = exitHours * 60;
+    const exitPoint = destinationPoint(
+      aircraftPos,
+      bearing,
+      groundSpeedKt * exitHours + 0.5
+    );
+    const onwardMinutes = destination
+      ? (distanceNmBetween(exitPoint, destination) / groundSpeedKt) * 60
+      : 0;
+    const totalMinutes = exitMinutes + onwardMinutes;
+
+    if (!best || totalMinutes < best.totalMinutes) {
+      best = {
+        bearingDeg: Number(bearing.toFixed(1)),
+        exitPoint,
+        exitMinutes: Math.ceil(exitMinutes),
+        relativeExitSpeedKt: Number(
+          ((radiusNm + 0.5 - distanceToCenterNm) / exitHours).toFixed(1)
+        ),
+        totalMinutes,
+      };
+    }
+  }
+
+  return best;
+}
+
 function buildSmoothCurvePoints(points, samplesPerLeg = 4) {
   if (!Array.isArray(points) || points.length < 2) return points || [];
   const sampled = [points[0]];
@@ -559,6 +710,8 @@ function evaluateCandidatePath({
   activeEventSnapshots,
   targetLabel,
   extraMinutes = 0,
+  escapeEventId = null,
+  escapeLegSegmentCount = 0,
   extraMeta = {},
 }) {
   const waypoints = buildSmoothCurvePoints(rawWaypoints, 4);
@@ -566,6 +719,7 @@ function evaluateCandidatePath({
   let totalHeadwindWeighted = 0;
   let totalRelSpeedWeighted = 0;
   let intersectsOtherHazard = false;
+  const effectiveGroundspeed = Math.max(aircraft.cruise_speed_kt, 15);
 
   for (let i = 0; i < waypoints.length - 1; i++) {
     const p1 = waypoints[i];
@@ -581,22 +735,49 @@ function evaluateCandidatePath({
 
     let segHeadwind = defaultHeadwindKt;
     let segRelSpeed = aircraft.cruise_speed_kt;
+    let strongestSampledGust = -1;
 
     for (const evSnap of activeEventSnapshots) {
       if (!evSnap.active) continue;
-      const dMid = distanceNmBetween(mid, evSnap.position);
-      if (dMid <= evSnap.radiusNm + 0.5) {
+      const etaMinutes =
+        ((legDistanceNm + segNm / 2) / effectiveGroundspeed) * 60;
+      if (etaMinutes > evSnap.remainingMinutes) continue;
+      const projectedSnap =
+        etaMinutes > 0 && evSnap.speedKt > 0
+          ? {
+              ...evSnap,
+              position: destinationPoint(
+                evSnap.position,
+                evSnap.headingDeg,
+                (evSnap.speedKt * etaMinutes) / 60
+              ),
+            }
+          : evSnap;
+      const dMid = distanceNmBetween(mid, projectedSnap.position);
+      const sampled = sampleEventWeatherAtPoint(projectedSnap, mid);
+      const isInitialEscapeLeg =
+        evSnap.id === escapeEventId && i < escapeLegSegmentCount;
+      const crossesHighIntensity =
+        dMid <= evSnap.radiusNm + 0.5 &&
+        (evSnap.strengthProfile !== "epicenter" ||
+          sampled.radialFactor >= 0.55);
+      if (!isInitialEscapeLeg && crossesHighIntensity) {
         intersectsOtherHazard = true;
       }
-      if (dMid <= evSnap.radiusNm * 1.6) {
-        const sampled = sampleEventWeatherAtPoint(evSnap, mid);
-        const angRad = ((sampled.weather.wdir - segHdg) * Math.PI) / 180;
+
+      if (
+        dMid <= evSnap.radiusNm * 1.6 &&
+        sampled.weather.wgst > strongestSampledGust
+      ) {
+        const angRad =
+          ((sampled.weather.wdir - segHdg) * Math.PI) / 180;
         segHeadwind = sampled.weather.wspd * Math.cos(angRad);
         const gs = Math.max(aircraft.cruise_speed_kt - segHeadwind, 15.0);
-        // Relative speed accounting for storm movement vector
-        const stormTowardRad = ((evSnap.headingDeg - segHdg) * Math.PI) / 180;
+        const stormTowardRad =
+          ((evSnap.headingDeg - segHdg) * Math.PI) / 180;
         const stormAlongTrackKt = evSnap.speedKt * Math.cos(stormTowardRad);
         segRelSpeed = Math.max(10, Math.abs(gs - stormAlongTrackKt));
+        strongestSampledGust = sampled.weather.wgst;
       }
     }
 
@@ -614,7 +795,10 @@ function evaluateCandidatePath({
       ? Math.round((totalRelSpeedWeighted / legDistanceNm) * 10) / 10
       : aircraft.cruise_speed_kt;
 
-  const { arrivalBatteryPct, effectiveGroundspeed } = calcArrivalBatteryPct({
+  const {
+    arrivalBatteryPct,
+    effectiveGroundspeed: energyGroundspeed,
+  } = calcArrivalBatteryPct({
     aircraft,
     distanceNm: safeNum(flownDistanceNm, 0) + legDistanceNm,
     headwindKt: avgHeadwindKt,
@@ -629,7 +813,7 @@ function evaluateCandidatePath({
     title,
     feasible,
     intersects_other_hazard: intersectsOtherHazard,
-    avg_groundspeed_kt: Math.round(effectiveGroundspeed * 10) / 10,
+    avg_groundspeed_kt: Math.round(energyGroundspeed * 10) / 10,
     avg_relative_speed_kt: avgRelSpeedKt,
     resulting_battery_pct: arrivalBatteryPct,
     route_waypoints: waypoints,
@@ -675,19 +859,36 @@ function buildPilotOptions({
     : activeZone
     ? `${activeZone.code} Zone`
     : "Corridor Hazard";
+  const traveledDistanceNm = Math.max(0, safeNum(flownDistanceNm, 0));
+  const directRemainingNm =
+    aircraftPos && destination
+      ? distanceNmBetween(aircraftPos, destination)
+      : Math.max(0, safeNum(routeDistanceNm, 35) - traveledDistanceNm);
+  const directArrivalBatteryPct = batteryEstimateAvailable
+    ? calcArrivalBatteryPct({
+        aircraft,
+        distanceNm: traveledDistanceNm + directRemainingNm,
+        headwindKt,
+        extraMinutes: cumulativeExtraMinutes,
+      }).arrivalBatteryPct
+    : null;
 
   if (status === "CAUTION" && score < actionThreshold) {
     options.push({
       id: "monitor_proceed",
       kind: "monitor",
       title: "Proceed With Heightened Monitoring",
-      feasible: true,
+      feasible:
+        batteryEstimateAvailable &&
+        directArrivalBatteryPct >= aircraft.min_reserve_pct,
       extra_distance_nm: 0,
       extra_minutes: 0,
-      resulting_battery_pct: arrivalBatteryPct,
+      resulting_battery_pct: directArrivalBatteryPct,
       route_waypoints:
         aircraftPos && destination ? [aircraftPos, destination] : null,
-      detail: `Stay on planned corridor (${arrivalBatteryPct}% est. battery vs. ${aircraft.min_reserve_pct}% min reserve) while tracking gusts and crosswind.`,
+      detail: batteryEstimateAvailable
+        ? `Stay on planned corridor (${directArrivalBatteryPct}% est. arrival battery vs. ${aircraft.min_reserve_pct}% min reserve) while tracking gusts and crosswind.`
+        : "Battery reserve cannot be verified with the available weather/telemetry; remain on the ground.",
     });
   }
 
@@ -697,10 +898,89 @@ function buildPilotOptions({
     ? FLORIDA_STATIONS[activeZone.code]
     : null;
 
-  const directRemainingNm =
-    aircraftPos && destination ? distanceNmBetween(aircraftPos, destination) : 0;
-
   if (aircraftPos && hazardCenter) {
+    const escape = intersectingEvent
+      ? findCellEscape({
+          aircraftPos,
+          event: intersectingEvent,
+          aircraft,
+          destination,
+          flightHeadingDeg,
+        })
+      : null;
+
+    if (escape && destination) {
+      const rawWaypoints = [
+        aircraftPos,
+        escape.exitPoint,
+        destination,
+      ];
+      let escapeEval = evaluateCandidatePath({
+        id: "escape_cell",
+        kind: "escape",
+        title: `Exit ${targetLabel} by Shortest Relative-Track Path`,
+        rawWaypoints,
+        aircraft,
+        flownDistanceNm,
+        defaultHeadwindKt: headwindKt,
+        activeEventSnapshots,
+        targetLabel,
+        extraMinutes: cumulativeExtraMinutes,
+        escapeEventId: intersectingEvent.id,
+        escapeLegSegmentCount: 4,
+        extraMeta: {
+          escape_event_id: intersectingEvent.id,
+          escape_leg_segment_count: 4,
+          escape_exit_minutes: escape.exitMinutes,
+          relative_exit_speed_kt: escape.relativeExitSpeedKt,
+        },
+      });
+
+      const routeDistance = escapeEval.route_waypoints.reduce(
+        (total, point, index, points) =>
+          index === 0
+            ? total
+            : total + distanceNmBetween(points[index - 1], point),
+        0
+      );
+      const extraDistanceNm = Math.max(
+        0,
+        Number((routeDistance - directRemainingNm).toFixed(1))
+      );
+      const extraMinutes = Math.max(
+        0,
+        Math.ceil(
+          (extraDistanceNm / Math.max(escapeEval.avg_groundspeed_kt, 15)) * 60
+        )
+      );
+      escapeEval = evaluateCandidatePath({
+        id: "escape_cell",
+        kind: "escape",
+        title: `Exit ${targetLabel} by Shortest Relative-Track Path`,
+        rawWaypoints,
+        aircraft,
+        flownDistanceNm,
+        defaultHeadwindKt: headwindKt,
+        activeEventSnapshots,
+        targetLabel,
+        extraMinutes: cumulativeExtraMinutes + extraMinutes,
+        escapeEventId: intersectingEvent.id,
+        escapeLegSegmentCount: 4,
+        extraMeta: {
+          escape_event_id: intersectingEvent.id,
+          escape_leg_segment_count: 4,
+          escape_exit_minutes: escape.exitMinutes,
+          relative_exit_speed_kt: escape.relativeExitSpeedKt,
+        },
+      });
+      options.push({
+        ...escapeEval,
+        extra_distance_nm: extraDistanceNm,
+        extra_minutes: extraMinutes,
+        detail: `Estimated relative exit in ${escape.exitMinutes} min at ~${escape.relativeExitSpeedKt} kt separation rate; route adds ~${extraDistanceNm} NM. This is a simplified moving-cell estimate, not a safety guarantee.`,
+      });
+    }
+
     for (const side of ["left", "right"]) {
       const offsetAngle =
         side === "left"
@@ -775,7 +1055,7 @@ function buildPilotOptions({
       });
     }
 
-    // Check if there is a clear gap between two active storms to thread through
+    // Offer a clear gap or a lower-intensity overlap corridor between epicenter cells.
     const activeStorms = activeEventSnapshots.filter((s) => s.active);
     if (activeStorms.length >= 2) {
       let bestPair = null;
@@ -785,68 +1065,176 @@ function buildPilotOptions({
           const b = activeStorms[j];
           const centerDist = distanceNmBetween(a.position, b.position);
           const gapNm = centerDist - (a.radiusNm + b.radiusNm);
-          if (!bestPair || gapNm > bestPair.gapNm) {
-            bestPair = { a, b, gapNm };
+          const midpoint = {
+            lat: Number(((a.position.lat + b.position.lat) / 2).toFixed(5)),
+            lon: Number(((a.position.lon + b.position.lon) / 2).toFixed(5)),
+          };
+          const midpointFactors = [
+            sampleEventWeatherAtPoint(a, midpoint).radialFactor,
+            sampleEventWeatherAtPoint(b, midpoint).radialFactor,
+          ];
+          const maxMidpointFactor = Math.max(...midpointFactors);
+          const isModeledCorridor =
+            a.strengthProfile === "epicenter" &&
+            b.strengthProfile === "epicenter" &&
+            maxMidpointFactor <= 0.6;
+          if (
+            (gapNm >= 4 || isModeledCorridor) &&
+            (!bestPair ||
+              (gapNm >= 4 && bestPair.gapNm < 4) ||
+              (gapNm >= 4 &&
+                bestPair.gapNm >= 4 &&
+                gapNm > bestPair.gapNm) ||
+              (gapNm < 4 &&
+                bestPair.gapNm < 4 &&
+                maxMidpointFactor < bestPair.maxMidpointFactor))
+          ) {
+            bestPair = { a, b, gapNm, midpoint, maxMidpointFactor };
           }
         }
       }
 
-      if (bestPair && bestPair.gapNm >= 4) {
-        const midGap = {
-          lat: Number(((bestPair.a.position.lat + bestPair.b.position.lat) / 2).toFixed(5)),
-          lon: Number(((bestPair.a.position.lon + bestPair.b.position.lon) / 2).toFixed(5)),
-        };
-        const gapWaypoints = destination
-          ? [aircraftPos, midGap, destination]
-          : [aircraftPos, midGap];
-        let gapEval = evaluateCandidatePath({
-          id: "thread_gap",
-          kind: "skirt",
-          title: `Thread Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`,
-          rawWaypoints: gapWaypoints,
-          aircraft,
-          flownDistanceNm,
-          defaultHeadwindKt: headwindKt,
-          activeEventSnapshots,
-          targetLabel: `${bestPair.a.id}/${bestPair.b.id} gap`,
-          extraMinutes: cumulativeExtraMinutes,
-        });
-
-        let totalLeg = 0;
-        for (let i = 0; i < gapEval.route_waypoints.length - 1; i++) {
-          totalLeg += distanceNmBetween(
-            gapEval.route_waypoints[i],
-            gapEval.route_waypoints[i + 1]
+      if (bestPair) {
+        const midGap = bestPair.midpoint;
+        const escapePairIncludesPrimary =
+          escape &&
+          (bestPair.a.id === intersectingEvent?.id ||
+            bestPair.b.id === intersectingEvent?.id);
+        const escapeEventId = escapePairIncludesPrimary
+          ? intersectingEvent.id
+          : null;
+        const baseCorridorTitle =
+          bestPair.gapNm >= 4
+            ? `Thread Clear Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`
+            : `Thread Lower-Intensity Corridor Between ${bestPair.a.id} & ${bestPair.b.id}`;
+        const routeVariants = [];
+        if (bestPair.gapNm >= 4 || !destination) {
+          routeVariants.push({
+            side: "direct",
+            waypoints: [aircraftPos, midGap, ...(destination ? [destination] : [])],
+          });
+        } else {
+          const downstreamEvent =
+            distanceNmBetween(bestPair.a.position, destination) <
+            distanceNmBetween(bestPair.b.position, destination)
+              ? bestPair.a
+              : bestPair.b;
+          const upstreamEvent =
+            downstreamEvent.id === bestPair.a.id ? bestPair.b : bestPair.a;
+          const pairBearing = bearingDegBetween(
+            upstreamEvent.position,
+            downstreamEvent.position
           );
+          const destinationBearing = bearingDegBetween(
+            downstreamEvent.position,
+            destination
+          );
+          for (const sideOfPair of [-1, 1]) {
+            const entryBearing = (pairBearing + sideOfPair * 90 + 360) % 360;
+            const arcDegrees =
+              ((destinationBearing - entryBearing + 540) % 360) - 180;
+            const arcSegments = Math.max(1, Math.ceil(Math.abs(arcDegrees) / 30));
+            const arcPoints = [
+              destinationPoint(
+                downstreamEvent.position,
+                entryBearing,
+                downstreamEvent.radiusNm + 1
+              ),
+            ];
+            for (let segment = 1; segment <= arcSegments; segment += 1) {
+              const bearing =
+                entryBearing + (arcDegrees * segment) / arcSegments;
+              arcPoints.push(
+                destinationPoint(
+                  downstreamEvent.position,
+                  bearing,
+                  downstreamEvent.radiusNm + 1
+                )
+              );
+            }
+            routeVariants.push({
+              side: sideOfPair > 0 ? "right-flank" : "left-flank",
+              waypoints: [aircraftPos, midGap, ...arcPoints, destination],
+            });
+          }
         }
-        const extraDistanceNm = Math.max(
-          0.2,
-          Math.round((totalLeg - directRemainingNm) * 10) / 10
-        );
-        const extraMinutes = Math.max(
-          1,
-          Math.round((extraDistanceNm / Math.max(gapEval.avg_groundspeed_kt, 15)) * 60)
-        );
-        gapEval = evaluateCandidatePath({
-          id: "thread_gap",
-          kind: "skirt",
-          title: `Thread Gap Between ${bestPair.a.id} & ${bestPair.b.id} (${bestPair.gapNm.toFixed(1)} NM gap)`,
-          rawWaypoints: gapWaypoints,
-          aircraft,
-          flownDistanceNm,
-          defaultHeadwindKt: headwindKt,
-          activeEventSnapshots,
-          targetLabel: `${bestPair.a.id}/${bestPair.b.id} gap`,
-          extraMinutes: cumulativeExtraMinutes + extraMinutes,
+
+        const candidateGapOptions = routeVariants.map((variant) => {
+          const corridorTitle =
+            variant.side === "direct"
+              ? baseCorridorTitle
+              : `${baseCorridorTitle} · ${variant.side}`;
+          const evaluationArgs = {
+            id: "thread_gap",
+            kind: "skirt",
+            title: corridorTitle,
+            rawWaypoints: variant.waypoints,
+            aircraft,
+            flownDistanceNm,
+            defaultHeadwindKt: headwindKt,
+            activeEventSnapshots,
+            targetLabel: `${bestPair.a.id}/${bestPair.b.id} gap`,
+            escapeEventId,
+            escapeLegSegmentCount: escapeEventId ? 4 : 0,
+            extraMeta: {
+              escape_event_id: escapeEventId,
+              escape_leg_segment_count: escapeEventId ? 4 : 0,
+            },
+          };
+          const firstEvaluation = evaluateCandidatePath({
+            ...evaluationArgs,
+            extraMinutes: cumulativeExtraMinutes,
+          });
+          const totalDistanceNm = firstEvaluation.route_waypoints.reduce(
+            (total, point, index, points) =>
+              index === 0
+                ? total
+                : total + distanceNmBetween(points[index - 1], point),
+            0
+          );
+          const extraDistanceNm = Math.max(
+            0.2,
+            Number((totalDistanceNm - directRemainingNm).toFixed(1))
+          );
+          const extraMinutes = Math.max(
+            1,
+            Math.round(
+              (extraDistanceNm /
+                Math.max(firstEvaluation.avg_groundspeed_kt, 15)) *
+                60
+            )
+          );
+          const finalEvaluation = evaluateCandidatePath({
+            ...evaluationArgs,
+            extraMinutes: cumulativeExtraMinutes + extraMinutes,
+          });
+          return {
+            ...finalEvaluation,
+            extraDistanceNm,
+            extraMinutes,
+            side: variant.side,
+          };
         });
+        candidateGapOptions.sort(
+          (a, b) =>
+            Number(b.feasible) - Number(a.feasible) ||
+            Number(a.intersects_other_hazard) -
+              Number(b.intersects_other_hazard) ||
+            a.extraDistanceNm - b.extraDistanceNm
+        );
+        const gapEval = candidateGapOptions[0];
 
         options.push({
           ...gapEval,
-          extra_distance_nm: extraDistanceNm,
-          extra_minutes: extraMinutes,
-          detail: `Gap clearance ${bestPair.gapNm.toFixed(1)} NM; adds ~${extraDistanceNm} NM (+${extraMinutes} min @ ${gapEval.avg_groundspeed_kt} kt avg GS), est. ${gapEval.resulting_battery_pct}% battery${
+          extra_distance_nm: gapEval.extraDistanceNm,
+          extra_minutes: gapEval.extraMinutes,
+          detail: `${
+            bestPair.gapNm >= 4
+              ? `Gap clearance ${bestPair.gapNm.toFixed(1)} NM`
+              : `Modeled corridor intensity ≤${bestPair.maxMidpointFactor.toFixed(2)} at midpoint`
+          }; ${gapEval.side === "direct" ? "direct gap route" : `${gapEval.side} arc around downstream event`}, adds ~${gapEval.extraDistanceNm} NM (+${gapEval.extraMinutes} min @ ${gapEval.avg_groundspeed_kt} kt avg GS), est. ${gapEval.resulting_battery_pct}% battery${
             gapEval.intersects_other_hazard ? " · clips hazard edge" : ""
-          }.`,
+          }. Lower modeled intensity is not a real-world safety assessment.`,
         });
       }
     }
@@ -945,51 +1333,96 @@ function buildPilotOptions({
     }
   }
 
-  const returnWaypoints =
-    aircraftPos && origin && flownDistanceNm > 0
-      ? [aircraftPos, { lat: origin.lat, lon: origin.lon }]
-      : null;
-
   const holdExtraMinutes = Math.max(
     1,
     safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES)
   );
-  const airborneHoldBattery =
-    batteryEstimateAvailable
-      ? calcArrivalBatteryPct({
-          aircraft,
-          distanceNm:
-            flownDistanceNm !== null
-              ? Math.max(
-                  0,
-                  Math.min(
-                    safeNum(flownDistanceNm, routeDistanceNm),
-                    safeNum(routeDistanceNm, 35)
-                  )
-                )
-              : safeNum(routeDistanceNm, 35),
-          headwindKt,
-          extraMinutes:
-            cumulativeExtraMinutes +
-            (safeNum(flownDistanceNm, 0) > 0 ? holdExtraMinutes : 0),
-        }).arrivalBatteryPct
-      : arrivalBatteryPct;
+  const isAirborne = traveledDistanceNm > 0;
+  const holdBatteryPct = batteryEstimateAvailable
+    ? calcArrivalBatteryPct({
+        aircraft,
+        distanceNm: traveledDistanceNm + directRemainingNm,
+        headwindKt,
+        extraMinutes:
+          cumulativeExtraMinutes + (isAirborne ? holdExtraMinutes : 0),
+      }).arrivalBatteryPct
+    : null;
+  const groundHoldBatteryPct = batteryEstimateAvailable
+    ? directArrivalBatteryPct
+    : null;
+
+  if (isAirborne && aircraftPos && origin) {
+    const returnEval = evaluateCandidatePath({
+      id: "return_to_origin",
+      kind: "return",
+      title: "Return to Origin",
+      rawWaypoints: [
+        aircraftPos,
+        { lat: origin.lat, lon: origin.lon },
+      ],
+      aircraft,
+      flownDistanceNm: traveledDistanceNm,
+      defaultHeadwindKt: headwindKt,
+      activeEventSnapshots,
+      targetLabel: origin.name || origin.code || "Origin",
+      extraMinutes: cumulativeExtraMinutes,
+      extraMeta: {
+        return_leg_nm: Math.round(
+          distanceNmBetween(aircraftPos, origin) * 10
+        ) / 10,
+      },
+    });
+    const returnRouteDistanceNm = returnEval.route_waypoints.reduce(
+      (totalDistance, point, index, points) =>
+        index === 0
+          ? totalDistance
+          : totalDistance + distanceNmBetween(points[index - 1], point),
+      0
+    );
+    const returnDurationMinutes = Math.max(
+      1,
+      Math.ceil(
+        (returnRouteDistanceNm / Math.max(returnEval.avg_groundspeed_kt, 15) * 60) /
+          holdExtraMinutes
+      ) * holdExtraMinutes
+    );
+
+    options.push({
+      ...returnEval,
+      feasible: batteryEstimateAvailable && returnEval.feasible,
+      title: "Return to Origin",
+      extra_minutes: 0,
+      remaining_flight_minutes: returnDurationMinutes,
+      resulting_battery_pct: batteryEstimateAvailable
+        ? returnEval.resulting_battery_pct
+        : null,
+      detail: batteryEstimateAvailable
+        ? `Return to departure via a ${returnRouteDistanceNm.toFixed(1)} NM route (~${returnDurationMinutes} min); projected battery ${returnEval.resulting_battery_pct}% (reserve ${aircraft.min_reserve_pct}%).${
+            returnEval.intersects_other_hazard ? " Route intersects an active hazard." : ""
+          }`
+        : "Return-route battery feasibility is unknown with the available weather/telemetry.",
+    });
+  }
 
   options.push({
-    id: "hold_or_return",
-    kind: "hold",
-    title:
-      flownDistanceNm && flownDistanceNm > 0
-        ? "Hold Clear / Return to Origin"
-        : "Hold on Ground",
-    feasible: true,
+    id: isAirborne ? "airborne_hold" : "ground_hold",
+    kind: isAirborne ? "hold" : "ground_hold",
+    title: isAirborne
+      ? `Hold and Reassess (${holdExtraMinutes} min)`
+      : `Hold on Ground (${holdExtraMinutes} min)`,
+    feasible: isAirborne
+      ? batteryEstimateAvailable &&
+        holdBatteryPct >= aircraft.min_reserve_pct
+      : true,
     extra_minutes: holdExtraMinutes,
-    resulting_battery_pct: airborneHoldBattery,
-    route_waypoints: returnWaypoints,
-    detail:
-      flownDistanceNm && flownDistanceNm > 0
-        ? `Hold clear of hazard (+${holdExtraMinutes} min) until cell decays/passes, or return to departure airport if reserves tighten.`
-        : `Maintain ground hold (+${holdExtraMinutes} min) until corridor risk drops below threshold; human sign-off required.`,
+    resulting_battery_pct: isAirborne ? holdBatteryPct : groundHoldBatteryPct,
+    route_waypoints:
+      aircraftPos && destination ? [aircraftPos, destination] : null,
+    detail: isAirborne
+      ? batteryEstimateAvailable
+        ? `Remain at the current position for ${holdExtraMinutes} min, then reassess. Projected battery after the hold and completing the route: ${holdBatteryPct}% (reserve ${aircraft.min_reserve_pct}%).`
+        : "Remain at the current position and reassess; battery reserve cannot be verified with the available telemetry."
+      : `Wait on the ground for ${holdExtraMinutes} min, then reassess before departure. Ground holding does not consume airborne battery.`,
   });
 
   // Explicit risky option so pilots/testers can experience "bad" choices
@@ -1022,7 +1455,10 @@ function buildPilotOptions({
   } else if (safeSkirts.length > 0) {
     optimal = safeSkirts[0];
   } else {
-    optimal = options.find((o) => o.kind === "hold") || options[0];
+    optimal =
+      options.find((o) => o.kind === "hold" && o.feasible) ||
+      options.find((o) => o.feasible) ||
+      null;
   }
 
   return {
@@ -1107,6 +1543,10 @@ export function computeSegmentRisk({
   const visSm = safeNum(weather.visib, 10.0);
   const ceilingFt = safeNum(weather.ceiling_ft, 10000);
   const wx = String(weather.wxString ?? "");
+  const weatherIntensityFactor = Math.min(
+    1,
+    Math.max(0, safeNum(weather.intensity_factor, 1))
+  );
 
   const angleRad =
     ((windDir - safeNum(flightHeadingDeg, 65)) * Math.PI) / 180;
@@ -1129,7 +1569,7 @@ export function computeSegmentRisk({
     );
   }
 
-  const distanceToEvaluate =
+  const distanceFlown =
     flownDistanceNm !== null
       ? Math.max(
           0,
@@ -1140,9 +1580,19 @@ export function computeSegmentRisk({
         )
       : safeNum(routeDistanceNm, 35);
 
+  const remainingDistance =
+    aircraftPos && destination
+        ? distanceNmBetween(aircraftPos, destination)
+        : Math.max(0, safeNum(routeDistanceNm, 35) - distanceFlown);
+  const currentBatteryPct = calcArrivalBatteryPct({
+    aircraft,
+    distanceNm: distanceFlown,
+    headwindKt,
+    extraMinutes,
+  }).arrivalBatteryPct;
   const { arrivalBatteryPct, effectiveGroundspeed } = calcArrivalBatteryPct({
     aircraft,
-    distanceNm: distanceToEvaluate,
+    distanceNm: distanceFlown + remainingDistance,
     headwindKt,
     extraMinutes,
   });
@@ -1162,8 +1612,11 @@ export function computeSegmentRisk({
   }
 
   if (wx.includes("TS") || wx.includes("SQ") || wx.includes("GR")) {
-    score += 50;
-    triggers.push(`CONVECTIVE_HAZARD (${wx})`);
+    const convectiveScore = Math.round(50 * weatherIntensityFactor);
+    score += convectiveScore;
+    triggers.push(
+      `CONVECTIVE_HAZARD (${wx}, modeled intensity ${weatherIntensityFactor.toFixed(2)}x)`
+    );
   }
 
   score = Math.min(score, 100);
@@ -1219,6 +1672,7 @@ export function computeSegmentRisk({
       gust_kt: gustSpd,
       crosswind_kt: crosswindKt,
       headwind_kt: headwindKt,
+      current_battery_pct: currentBatteryPct,
       arrival_battery_pct: arrivalBatteryPct,
       vis_sm: visSm,
       ceiling_ft: ceilingFt,
