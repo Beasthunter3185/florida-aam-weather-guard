@@ -774,17 +774,18 @@ test("nearest-airport diversion is direct outside a cell and remains reserve-lim
     routeDistanceNm: 60,
     flownDistanceNm: 25,
     flightHeadingDeg: 65,
-    dataAgeMinutes: 61,
+    dataAgeMinutes: 120,
     aircraftPos,
     origin,
     destination,
   });
-  assert.equal(
-    staleRisk.pilot_options.find(
-      (option) => option.id === "nearest_airport_override"
-    ),
-    undefined
+  const staleDivert = staleRisk.pilot_options.find(
+    (option) => option.id === "nearest_airport_override"
   );
+  assert.ok(staleDivert);
+  assert.equal(staleDivert.battery_estimated, true);
+  assert.equal(typeof staleDivert.resulting_battery_pct, "number");
+  assert.ok(staleDivert.resulting_battery_pct > 0);
 });
 
 test("custom aircraft profiles are normalized and trainer presets remain available", () => {

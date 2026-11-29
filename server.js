@@ -3,9 +3,17 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { FLORIDA_AIRPORTS, getAirport } from "./data/floridaAirports.js";
-import { assessDataFreshness, assessObservationCoverage } from "./services/dataFreshness.js";
+import {
+  assessDataFreshness,
+  assessObservationCoverage,
+  resolveRegionalObservation,
+  buildDataQualitySummary,
+} from "./services/dataFreshness.js";
 import { fetchWeatherSnapshot } from "./services/weatherIngestion.js";
-import { buildForecastFrames } from "./engine/cloudAndHazardLayers.js";
+import {
+  buildForecastFrames,
+  inferLiveHazardZones,
+} from "./engine/cloudAndHazardLayers.js";
 import { buildPreflightFRAT } from "./fratAutoFill.js";
 import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
 import {
@@ -216,7 +224,12 @@ app.post("/api/assess", async (req, res) => {
   let effectiveAgeMinutes = safeAgeMinutes;
   let liveMeta = null;
   let liveMetarsByStation = null;
+  let timelineLiveMetars = null;
   let weatherSnapshot = null;
+  let inferredHazardZones = [];
+  let effectiveWeatherEvents = Array.isArray(weather_events)
+    ? weather_events.slice()
+    : [];
 
   if (usesLiveZones) {
     try {
@@ -224,14 +237,53 @@ app.post("/api/assess", async (req, res) => {
       liveMetarsByStation = Object.fromEntries(
         weatherSnapshot.metar.data.map((record) => [record.stationId || record.station, record])
       );
+      inferredHazardZones = inferLiveHazardZones({
+        metars: weatherSnapshot.metar.data,
+        tafs: weatherSnapshot.taf.data,
+        pireps: weatherSnapshot.pirep.data,
+        gairmets: weatherSnapshot.gairmet.data,
+        sigmets: weatherSnapshot.airsigmet.data,
+      });
+      const inferredEvents = inferredHazardZones.map((zone, index) => ({
+        id: zone.id,
+        presetKey:
+          zone.hazardType.includes("convective") ||
+          zone.hazardType.includes("turbulence")
+            ? "medium"
+            : "small",
+        shape: "cylinder",
+        strengthProfile: "uniform",
+        lat: zone.lat,
+        lon: zone.lon,
+        headingDeg: 0,
+        speedKt: 0,
+        startRadiusNm: zone.radiusNm,
+        endRadiusNm: zone.radiusNm,
+        durationMinutes: 60,
+        radialDecayPerNm: 0,
+        origin: "inferred-live",
+        sourceReportIds: zone.sources,
+      }));
+      effectiveWeatherEvents = [
+        ...effectiveWeatherEvents,
+        ...inferredEvents,
+      ];
       const airport = getAirport(cleanStation);
       const stationId = airport?.metar_station_id || cleanStation;
-      const primary = liveMetarsByStation[stationId];
+      const resolved = resolveRegionalObservation(
+        airport || { lat: origin?.lat, lon: origin?.lon, metar_station_id: stationId, icao: cleanStation },
+        liveMetarsByStation
+      );
+      const primary = resolved?.observation || liveMetarsByStation[stationId];
       if (!primary) {
         throw new Error(
-          `No METAR is available for ${cleanStation} or its mapped station ${stationId}.`
+          `METAR feed missing for ${cleanStation}; no fresh nearby reporting station is available within the 29-airport catalog.`
         );
       }
+      timelineLiveMetars = {
+        [resolved?.stationId || primary.stationId || primary.station || stationId]:
+          primary,
+      };
       weather = primary.weather;
       stormLabel =
         storm_preset === "hybrid"
@@ -248,6 +300,9 @@ app.post("/api/assess", async (req, res) => {
         airport: airport || null,
         mapped_station_id: stationId,
         freshness: assessDataFreshness("metar", primary.observedAt || primary.observedIso),
+        regionalProxy: resolved?.regionalProxy === true,
+        resolved_station_id: resolved?.stationId || primary.stationId || primary.station,
+        distance_nm: resolved?.distanceNm ?? 0,
       };
     } catch (err) {
       const simulation = simulateFlightTimeline({
@@ -259,7 +314,7 @@ app.post("/api/assess", async (req, res) => {
         routeDistanceNm: safeDistanceNm,
         flightHeadingDeg: safeHeadingDeg,
         dataAgeMinutes: 999,
-        weatherEvents: weather_events,
+        weatherEvents: effectiveWeatherEvents,
         stepMinutes: safeStepMinutes,
         actionThreshold: safeActionThreshold,
       });
@@ -291,6 +346,14 @@ app.post("/api/assess", async (req, res) => {
         candidateAirports: [],
         dataMissing: true,
       });
+      const dataQuality = buildDataQualitySummary({
+        airports: Object.values(FLORIDA_AIRPORTS),
+        metarSnapshot: null,
+        tafSnapshot: null,
+        pirepSnapshot: null,
+        gairmetSnapshot: null,
+        sigmetSnapshot: null,
+      });
 
       return res.json({
         aircraft,
@@ -301,6 +364,7 @@ app.post("/api/assess", async (req, res) => {
         simulation,
         preflight_frats: frats,
         maneuver_classification: maneuvers,
+        dataQuality,
         weather_products: weatherSnapshot
           ? {
               source: weatherSnapshot.metar.source,
@@ -318,13 +382,13 @@ app.post("/api/assess", async (req, res) => {
   const simulation = simulateFlightTimeline({
     aircraft,
     baselineWeather: weather,
-    liveMetarsByStation,
+    liveMetarsByStation: null,
     origin,
     destination,
     routeDistanceNm: safeDistanceNm,
     flightHeadingDeg: safeHeadingDeg,
     dataAgeMinutes: effectiveAgeMinutes,
-    weatherEvents: weather_events,
+    weatherEvents: effectiveWeatherEvents,
     stepMinutes: safeStepMinutes,
     actionThreshold: safeActionThreshold,
   });
@@ -402,6 +466,14 @@ app.post("/api/assess", async (req, res) => {
           pirep_absence_is_clear_air_evidence: false,
         };
       });
+  const dataQuality = buildDataQualitySummary({
+    airports: Object.values(FLORIDA_AIRPORTS),
+    metarSnapshot: weatherSnapshot?.metar || null,
+    tafSnapshot: weatherSnapshot?.taf || null,
+    pirepSnapshot: weatherSnapshot?.pirep || null,
+    gairmetSnapshot: weatherSnapshot?.gairmet || null,
+    sigmetSnapshot: weatherSnapshot?.airsigmet || null,
+  });
   const selectedAlternateAirport = cleanAlternate
     ? getAirport(cleanAlternate)
     : airportEvaluations.find(
@@ -444,13 +516,17 @@ app.post("/api/assess", async (req, res) => {
 
   res.json({
     aircraft,
-    is_simulated: !usesLiveZones || (Array.isArray(weather_events) && weather_events.length > 0),
+    is_simulated:
+      !usesLiveZones ||
+      effectiveWeatherEvents.some((event) => event.origin !== "inferred-live") ||
+      (usesLiveZones && inferredHazardZones.length > 0),
     storm_label: stormLabel,
     live_meta: liveMeta,
     risk,
     simulation,
     preflight_frats: preflightFRAT,
     maneuver_classification: maneuverClassification,
+    dataQuality,
     weather_products: usesLiveZones
       ? {
           source: weatherSnapshot?.metar?.source || "unavailable",
@@ -458,6 +534,8 @@ app.post("/api/assess", async (req, res) => {
           airports: getAirportWeather(weatherSnapshot),
           forecast_frames: forecastFrames,
           candidate_airports: airportEvaluations,
+          inferred_hazard_zones: inferredHazardZones,
+          dataQuality,
           product_status: Object.fromEntries(
             ["metar", "taf", "pirep", "gairmet", "airsigmet"].map((product) => [
               product,
@@ -543,6 +621,7 @@ function compactBriefingAssessment(input) {
   const weatherProducts = input.weather_products || null;
   const frat = input.preflight_frats || null;
   const maneuvers = input.maneuver_classification || null;
+  const dataQuality = input.dataQuality || null;
 
   return {
     aircraft: {
@@ -744,11 +823,28 @@ function compactBriefingAssessment(input) {
                 resulting_battery_pct: briefingNumber(
                   maneuver.resulting_battery_pct
                 ),
+                battery_estimated: maneuver.battery_estimated === true,
                 holding_profile: maneuver.holding_profile || null,
               }))
             : [],
           not_modeled: Array.isArray(maneuvers.not_modeled)
             ? maneuvers.not_modeled
+            : [],
+        }
+      : null,
+    dataQuality: dataQuality
+      ? {
+          overall: briefingText(dataQuality.overall, 20),
+          reasons: Array.isArray(dataQuality.reasons)
+            ? dataQuality.reasons.slice(0, 12).map((reason) => ({
+                type: briefingText(reason.type, 20),
+                stationId: briefingText(reason.stationId, 12),
+                status: briefingText(reason.status, 20),
+                ageMinutes: briefingNumber(reason.ageMinutes),
+                regionalProxy: reason.regionalProxy === true,
+                proxyStationId: briefingText(reason.proxyStationId, 12),
+                distanceNm: briefingNumber(reason.distanceNm),
+              }))
             : [],
         }
       : null,
@@ -813,6 +909,16 @@ function buildFallbackBriefing(assessment) {
   const pirepText = frame
     ? ` Nearby PIREPs: ${frame.nearby_pireps?.length || 0}; no PIREP does not prove smooth or clear air.`
     : "";
+  const dataQuality = assessment.dataQuality;
+  const qualityText =
+    dataQuality?.reasons?.length > 0
+      ? ` Data quality: ${dataQuality.reasons
+          .slice(0, 8)
+          .map((reason) =>
+            `${reason.type}${reason.stationId ? ` ${reason.stationId}` : ""}: ${reason.status}${reason.ageMinutes !== null && reason.ageMinutes !== undefined ? ` (${reason.ageMinutes} min)` : ""}${reason.regionalProxy ? ` via proxy ${reason.proxyStationId} ${reason.distanceNm ?? "?"} NM away` : ""}`
+          )
+          .join("; ")}.`
+      : "";
   const frat = assessment.preflight_frats;
   const fratText = frat
     ? ` Preflight FRAT: ${frat.status} (${frat.overall_score}/100), with PAVE pilot ${frat.PAVE?.Pilot?.status || "unknown"}, aircraft ${frat.PAVE?.Aircraft?.status || "unknown"}, environment ${frat.PAVE?.Environment?.status || "unknown"}, and external ${frat.PAVE?.External?.status || "unknown"}.`
@@ -827,7 +933,7 @@ function buildFallbackBriefing(assessment) {
 
   return (
     `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
-    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${fratText}${maneuverText}${airportsText} ` +
+    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${qualityText}${fratText}${maneuverText}${airportsText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
@@ -853,7 +959,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain freshness/source caveats, distinguish observed weather from forecast data, and never describe absent PIREPs as proof of smooth or clear air. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks. Summarize the supplied PAVE FRAT and the 5-bucket maneuver classifications, including holding lap energy/drift only when supplied, and remind the pilot that human approval is required.",
+    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain the exact station/feed freshness reasons in dataQuality, distinguish observed weather from regional proxies and forecast data, and never describe absent PIREPs as proof of smooth or clear air. Cite inferred-live hazard source report IDs/tokens and note uncertainty. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks. Summarize the supplied PAVE FRAT and the 5-bucket maneuver classifications, including holding lap energy/drift and clearly tagged estimated battery values only when supplied, and remind the pilot that human approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 

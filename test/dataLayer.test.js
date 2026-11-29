@@ -4,10 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
-import { buildForecastFrames } from "../engine/cloudAndHazardLayers.js";
+import {
+  buildForecastFrames,
+  inferLiveHazardZones,
+  normalizeHazardFeature,
+} from "../engine/cloudAndHazardLayers.js";
 import {
   assessDataFreshness,
   assessObservationCoverage,
+  resolveRegionalObservation,
+  buildDataQualitySummary,
 } from "../services/dataFreshness.js";
 import {
   AIRCRAFT_PRESETS,
@@ -70,6 +76,44 @@ test("off-field METAR coverage reports spatial distance and uncertainty", () => 
   assert.ok(coverage.distanceNm > 0);
   assert.ok(coverage.distanceNm < 20);
   assert.notEqual(coverage.spatialUncertainty, "low");
+});
+
+test("regional proxy is tagged with station and distance", () => {
+  const now = Date.now();
+  const resolved = resolveRegionalObservation(
+    FLORIDA_AIRPORTS.KCOI,
+    {
+      KMLB: {
+        stationId: "KMLB",
+        observedAt: new Date(now).toISOString(),
+        dataAgeMinutes: 2,
+      },
+    }
+  );
+  assert.ok(resolved);
+  assert.equal(resolved.regionalProxy, true);
+  assert.equal(resolved.stationId, "KMLB");
+  assert.ok(resolved.distanceNm > 0);
+
+  const quality = buildDataQualitySummary({
+    airports: [FLORIDA_AIRPORTS.KCOI],
+    metarSnapshot: {
+      source: "aviationweather.gov",
+      fetchedAt: new Date(now).toISOString(),
+      data: [
+        {
+          stationId: "KMLB",
+          observedAt: new Date(now).toISOString(),
+        },
+      ],
+    },
+    now,
+  });
+  assert.ok(
+    quality.reasons.some(
+      (reason) => reason.regionalProxy === true && reason.proxyStationId === "KMLB"
+    )
+  );
 });
 
 test("minute forecast frames apply arrival-time TAF changes and battery projection", () => {
@@ -182,7 +226,109 @@ test("candidate airport scoring uses mapped weather and holds when observation i
   assert.equal(wauchula.needsSafeHold, true);
 });
 
-test("route timeline never applies a distant station METAR outside its coverage radius", () => {
+test("nominal VFR METAR produces GO instead of a missing-data hold", () => {
+  const observation = parseMetarObservation({
+    icaoId: "KLAL",
+    obsTime: Math.floor(Date.now() / 1000),
+    wspd: 5,
+    wgst: 8,
+    wdir: 90,
+    visib: "10SM",
+    clouds: [],
+    rawOb: "KLAL 291200Z 09005KT 10SM VFR",
+  });
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.evtol_joby,
+    weather: observation.weather,
+    routeDistanceNm: 35,
+    flownDistanceNm: 0,
+    dataAgeMinutes: observation.dataAgeMinutes,
+  });
+  assert.equal(risk.status, "GO");
+  assert.ok(risk.score < 50);
+  assert.ok(!risk.triggers.includes("STALE_OR_MISSING_TELEMETRY"));
+});
+
+test("expired METAR holds with an exact station reason and numeric fallback battery", () => {
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.evtol_joby,
+    weather: null,
+    routeDistanceNm: 35,
+    flownDistanceNm: 10,
+    aircraftPos: FLORIDA_AIRPORTS.KLAL,
+    destination: FLORIDA_AIRPORTS.KMCO,
+    dataAgeMinutes: 120,
+  });
+  assert.equal(risk.status, "HOLD (SAFE DEFAULT)");
+  assert.ok(risk.triggers.includes("STALE_OR_MISSING_TELEMETRY"));
+  assert.equal(typeof risk.metrics.arrival_battery_pct, "number");
+  assert.ok(risk.metrics.arrival_battery_pct > 0);
+});
+
+test("live feed cues infer METAR and TAF hazard zones with inferred-live provenance", () => {
+  const now = Date.now();
+  const metars = [
+    {
+      stationId: "KTPA",
+      observedAt: new Date(now).toISOString(),
+      rawOb: "KTPA 291200Z 18025G40KT 2SM TSRA CB",
+      weather: {
+        wspd: 25,
+        wgst: 40,
+        wdir: 180,
+        visib: 2,
+        ceiling_ft: 800,
+        wxString: "TSRA",
+      },
+    },
+  ];
+  const tafs = [
+    {
+      stationId: "KMCO",
+      rawText: "TAF KMCO VCTS CB",
+      tafPeriods: [
+        {
+          fromTime: now,
+          toTime: now + 3600000,
+          windKt: 10,
+          gustKt: 28,
+          visibilitySm: 2,
+          ceilingFt: 700,
+          changeType: "TEMPO",
+        },
+      ],
+    },
+  ];
+  const zones = inferLiveHazardZones({ metars, tafs, now });
+  assert.ok(zones.length >= 2);
+  assert.ok(zones.every((zone) => zone.origin === "inferred-live"));
+  assert.ok(zones.some((zone) => zone.sources.includes("KTPA")));
+  assert.ok(zones.some((zone) => zone.sources.some((source) => String(source).includes("KMCO"))));
+});
+
+test("advisory polygons normalize with source IDs for inferred-live hazard provenance", () => {
+  const feature = {
+    id: 123,
+    geometry: {
+      type: "Polygon",
+      coordinates: [[[-82, 27], [-81, 27], [-81, 28], [-82, 28], [-82, 27]]],
+    },
+    properties: {
+      seriesId: "CONVECTIVE-TEST",
+      hazard: "CONV",
+      validTimeFrom: "1730000000",
+      validTimeTo: "1730003600",
+      base: "0",
+      top: "45000",
+    },
+  };
+  const normalized = normalizeHazardFeature(feature, "airsigmet");
+  assert.equal(normalized.sourceId, "CONVECTIVE-TEST");
+  assert.equal(normalized.hazardType, "CONV");
+  assert.equal(normalized.geometry.type, "Polygon");
+});
+
+test("route timeline allows a nearby regional METAR proxy and identifies its station", () => {
   const simulation = simulateFlightTimeline({
     aircraft: AIRCRAFT_PRESETS.evtol_joby,
     baselineWeather: {
@@ -209,8 +355,43 @@ test("route timeline never applies a distant station METAR outside its coverage 
     destination: { lat: 27.525, lon: -81.88 },
     routeDistanceNm: 1,
   });
-  assert.equal(simulation.timeline[0].weather_source, "none");
-  assert.equal(simulation.timeline[0].risk.status, "HOLD (SAFE DEFAULT)");
+  assert.equal(simulation.timeline[0].weather_source, "live-zone:KLAL");
+  assert.equal(simulation.timeline[0].risk.status, "GO");
+});
+
+test("HTTP 204 is normalized as a valid empty advisory/PIREP result", async () => {
+  const cacheDirectory = await mkdtemp(path.join(tmpdir(), "florida-weather-204-"));
+  const previousFetch = globalThis.fetch;
+  const previousCacheDirectory = process.env.AVIATIONWEATHER_CACHE_DIR;
+  process.env.AVIATIONWEATHER_CACHE_DIR = cacheDirectory;
+  globalThis.fetch = async (url, options) => ({
+    ok: true,
+    status: 204,
+    json: async () => {
+      throw new Error("204 has no response body");
+    },
+  });
+
+  try {
+    const { fetchWeatherSnapshot } = await import(
+      `../services/weatherIngestion.js?204-test=${Date.now()}`
+    );
+    const snapshot = await fetchWeatherSnapshot({ stations: ["KTPA"] });
+    assert.equal(snapshot.pirep.source, "aviationweather.gov");
+    assert.deepEqual(snapshot.pirep.data, []);
+    assert.equal(snapshot.gairmet.source, "aviationweather.gov");
+    assert.deepEqual(snapshot.gairmet.data, []);
+    assert.equal(snapshot.airsigmet.source, "aviationweather.gov");
+    assert.deepEqual(snapshot.airsigmet.data, []);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousCacheDirectory === undefined) {
+      delete process.env.AVIATIONWEATHER_CACHE_DIR;
+    } else {
+      process.env.AVIATIONWEATHER_CACHE_DIR = previousCacheDirectory;
+    }
+    await rm(cacheDirectory, { recursive: true, force: true });
+  }
 });
 
 test("weather ingestion sends the custom User-Agent and normalizes METAR and TAF records", async () => {

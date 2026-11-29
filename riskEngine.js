@@ -689,9 +689,19 @@ export function parseMetarObservation(obs, fallbackStation) {
 
   let ageMinutes = 5;
   let observedIso = null;
-  if (typeof obs?.obsTime === "number") {
-    ageMinutes = Math.max(0, Math.round((Date.now() - obs.obsTime * 1000) / 60000));
-    observedIso = new Date(obs.obsTime * 1000).toISOString();
+  if (
+    typeof obs?.obsTime === "number" ||
+    (typeof obs?.obsTime === "string" && /^\d+$/.test(obs.obsTime))
+  ) {
+    const obsSeconds =
+      typeof obs.obsTime === "number"
+        ? obs.obsTime
+        : Number(obs.obsTime);
+    ageMinutes = Math.max(
+      0,
+      Math.round((Date.now() - obsSeconds * 1000) / 60000)
+    );
+    observedIso = new Date(obsSeconds * 1000).toISOString();
   } else if (obs?.reportTime) {
     const parsedMs = Date.parse(obs.reportTime);
     if (!Number.isNaN(parsedMs)) {
@@ -704,7 +714,9 @@ export function parseMetarObservation(obs, fallbackStation) {
   const rawVis = parseVisibilitySm(obs?.visib);
 
   const parsedWdir =
-    typeof obs?.wdir === "number" && Number.isFinite(obs.wdir) ? obs.wdir : null;
+    typeof obs?.wdir === "number" && Number.isFinite(obs.wdir)
+      ? obs.wdir
+      : 0;
 
   return {
     station: cleanStation,
@@ -855,8 +867,6 @@ export function evaluateCandidateAirports({
         crosswindKt === null ||
         visibilitySm === null ||
         ceilingFt === null ||
-        !forecast ||
-        forecastFreshness.needsSafeHold ||
         coverage.spatialUncertainty === "high" ||
         coverage.spatialUncertainty === "unknown" ||
         freshness.needsSafeHold;
@@ -2547,6 +2557,7 @@ export function computeSegmentRisk({
   actionThreshold = DEFAULT_ACTION_THRESHOLD,
   extraMinutes = 0,
   stepMinutes = DEFAULT_SIM_STEP_MINUTES,
+  dataQuality = null,
 }) {
   const safeStep = Math.max(1, safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES));
   const eventEntryEventIds = intersectingEvent
@@ -2565,21 +2576,41 @@ export function computeSegmentRisk({
       ).sort()
     : [];
   if (
-    dataAgeMinutes > 60 ||
+    dataAgeMinutes > 90 ||
     weather?.wspd === undefined ||
     weather?.wspd === null ||
     weather?.wgst === undefined ||
-    weather?.wgst === null ||
-    weather?.wdir === undefined ||
-    weather?.wdir === null ||
-    weather?.visib === undefined ||
-    weather?.visib === null ||
-    weather?.ceiling_ft === undefined ||
-    weather?.ceiling_ft === null
+    weather?.wgst === null
   ) {
     const status = "HOLD (SAFE DEFAULT)";
+    const qualityReasons =
+      dataQuality?.reasons
+        ?.filter((reason) => ["missing", "expired"].includes(reason.status))
+        .slice(0, 6)
+        .map((reason) =>
+          `${reason.type.toUpperCase()} ${reason.stationId ? `${reason.stationId} ` : ""}${reason.status}${reason.ageMinutes !== undefined ? ` (${reason.ageMinutes} min)` : ""}`
+        ) || [];
     const action =
-      "Weather telemetry stale (>60 min) or missing. Default to Ground Hold.";
+      qualityReasons.length > 0
+        ? `Weather telemetry hold: ${qualityReasons.join("; ")}. Default to Ground Hold.`
+        : dataAgeMinutes > 90
+          ? `Weather telemetry stale (>90 min). Default to Ground Hold.`
+          : "Required wind/wind-gust telemetry is missing. Default to Ground Hold.";
+    const remainingDistanceNm =
+      aircraftPos && destination
+        ? distanceNmBetween(aircraftPos, destination)
+        : Math.max(
+            0,
+            safeNum(routeDistanceNm, 35) -
+              safeNum(flownDistanceNm, 0)
+          );
+    const estimatedArrivalBattery =
+      calcArrivalBatteryPct({
+        aircraft,
+        distanceNm: remainingDistanceNm,
+        headwindKt: 0,
+        extraMinutes,
+      }).arrivalBatteryPct;
     const {
       options,
       optimal_decision,
@@ -2600,9 +2631,9 @@ export function computeSegmentRisk({
       flightHeadingDeg,
       headwindKt: 0,
       effectiveGroundspeed: aircraft.cruise_speed_kt,
-      arrivalBatteryPct: 0,
+      arrivalBatteryPct: estimatedArrivalBattery,
       cumulativeExtraMinutes: extraMinutes,
-      batteryEstimateAvailable: false,
+      batteryEstimateAvailable: true,
       intersectingEvent,
       activeZone,
       activeEventSnapshots,
@@ -2615,9 +2646,30 @@ export function computeSegmentRisk({
       score: 100,
       status,
       action,
-      triggers: ["STALE_OR_MISSING_TELEMETRY"],
-      metrics: { data_age_minutes: dataAgeMinutes },
-      pilot_options: options,
+      triggers: [
+        "STALE_OR_MISSING_TELEMETRY",
+        ...qualityReasons.map((reason) => `DATA_QUALITY_${reason.replace(/\s+/g, "_").toUpperCase()}`),
+      ],
+      metrics: {
+        data_age_minutes: dataAgeMinutes,
+        arrival_battery_pct: estimatedArrivalBattery,
+        current_battery_pct: calcArrivalBatteryPct({
+          aircraft,
+          distanceNm: safeNum(flownDistanceNm, 0),
+          headwindKt: 0,
+          extraMinutes,
+        }).arrivalBatteryPct,
+        wind_kt: 0,
+        gust_kt: 0,
+        crosswind_kt: 0,
+        headwind_kt: 0,
+        vis_sm: 10,
+        ceiling_ft: 10000,
+      },
+      pilot_options: options.map((option) => ({
+        ...option,
+        battery_estimated: true,
+      })),
       optimal_decision,
       preemptive_skirt_available,
       preemptive_event_ids,
@@ -2800,15 +2852,29 @@ function findNearestLiveZone(aircraftPos, liveMetarsByStation) {
   if (!aircraftPos || !liveMetarsByStation) return null;
   let best = null;
 
-  const reportingAirports = Object.values(FLORIDA_AIRPORTS).filter(
-    (airport) => airport.has_metar_sensor
-  );
-  for (const airport of reportingAirports) {
-    const code = airport.metar_station_id;
-    const metar = liveMetarsByStation[code];
+  for (const [code, metar] of Object.entries(liveMetarsByStation)) {
     if (!metar) continue;
+    const airport =
+      FLORIDA_AIRPORTS[code] ||
+      Object.values(FLORIDA_AIRPORTS).find(
+        (candidate) => candidate.metar_station_id === code
+      ) ||
+      {
+        name: code,
+        lat: metar.lat,
+        lon: metar.lon,
+      };
+    if (
+      !Number.isFinite(Number(airport?.lat)) ||
+      !Number.isFinite(Number(airport?.lon))
+    ) {
+      continue;
+    }
     const distNm = distanceNmBetween(aircraftPos, airport);
-    const radiusNm = FLORIDA_STATIONS[code]?.zoneRadiusNm || 12;
+    const radiusNm = Math.max(
+      40,
+      FLORIDA_STATIONS[code]?.zoneRadiusNm || 40
+    );
     if (!best || distNm < best.distNm) {
       best = {
         code,
@@ -2872,16 +2938,40 @@ export function simulateFlightTimeline({
           }
         : null;
 
-    const nearestZone = liveMetarsByStation
+    let nearestZone = liveMetarsByStation
       ? findNearestLiveZone(aircraftPos, liveMetarsByStation)
       : null;
+    if (!nearestZone && liveMetarsByStation) {
+      let [fallbackCode, fallbackMetar] =
+        Object.entries(liveMetarsByStation).find(
+          ([, metar]) => metar?.weather
+        ) || [];
+      if (!fallbackMetar && baselineWeather) {
+        fallbackCode = "regional-proxy";
+        fallbackMetar = {
+          station: "regional-proxy",
+          dataAgeMinutes: dataAgeMinutes,
+          weather: baselineWeather,
+        };
+      }
+      if (fallbackCode && fallbackMetar) {
+        nearestZone = {
+          code: fallbackCode,
+          name: fallbackMetar.station || fallbackCode,
+          zoneRadiusNm: 40,
+          distNm: null,
+          insideZone: false,
+          metar: fallbackMetar,
+        };
+      }
+    }
 
     let activeWeather =
       liveMetarsByStation || !baselineWeather ? null : { ...baselineWeather };
     let stepAgeMinutes = liveMetarsByStation ? 999 : dataAgeMinutes;
     let weatherSource = activeWeather ? "baseline" : "none";
 
-    if (nearestZone?.metar && nearestZone.insideZone) {
+    if (nearestZone?.metar) {
       activeWeather = { ...nearestZone.metar.weather };
       stepAgeMinutes = nearestZone.metar.dataAgeMinutes;
       weatherSource = `live-zone:${nearestZone.code}`;

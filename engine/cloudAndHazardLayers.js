@@ -1,4 +1,5 @@
 import { assessDataFreshness } from "../services/dataFreshness.js";
+import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 
 function timestampMs(value) {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
@@ -111,7 +112,9 @@ export function buildForecastFrames({
     const freshness = taf
       ? assessDataFreshness("taf", taf.issuedAt || taf.fetchedAt || fetchedAt, now)
       : assessDataFreshness("taf", null, now);
-    const needsSafeHold = freshness.needsSafeHold || hazards.some((hazard) => hazard.product === "airsigmet");
+    const needsSafeHold =
+      Boolean(taf && freshness.needsSafeHold) ||
+      hazards.some((hazard) => hazard.product === "airsigmet");
     const windDirection = period?.windDirectionDeg;
     const windAngle =
       typeof windDirection === "number" &&
@@ -187,11 +190,217 @@ export function buildForecastFrames({
   });
 }
 
+function geometryCenterAndRadius(geometry) {
+  if (!geometry) return null;
+  const pairs = [];
+  const visit = (value) => {
+    if (
+      Array.isArray(value) &&
+      value.length >= 2 &&
+      Number.isFinite(Number(value[0])) &&
+      Number.isFinite(Number(value[1]))
+    ) {
+      pairs.push([Number(value[0]), Number(value[1])]);
+      return;
+    }
+    if (Array.isArray(value)) value.forEach(visit);
+  };
+  visit(geometry.coordinates);
+  if (pairs.length === 0) return null;
+  const lon = pairs.reduce((sum, pair) => sum + pair[0], 0) / pairs.length;
+  const lat = pairs.reduce((sum, pair) => sum + pair[1], 0) / pairs.length;
+  let maxDistance = 0;
+  for (const [otherLon, otherLat] of pairs) {
+    const latDelta = ((otherLat - lat) * Math.PI) / 180;
+    const lonDelta = ((otherLon - lon) * Math.PI) / 180;
+    const haversine =
+      Math.sin(latDelta / 2) ** 2 +
+      Math.cos((lat * Math.PI) / 180) *
+        Math.cos((otherLat * Math.PI) / 180) *
+        Math.sin(lonDelta / 2) ** 2;
+    maxDistance = Math.max(
+      maxDistance,
+      3440.065 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
+    );
+  }
+  return { lat, lon, radiusNm: Math.max(8, Math.min(80, maxDistance)) };
+}
+
+export function inferLiveHazardZones({
+  metars = [],
+  tafs = [],
+  pireps = [],
+  gairmets = [],
+  sigmets = [],
+  now = Date.now(),
+} = {}) {
+  const zones = [];
+  let zoneIndex = 1;
+
+  for (const record of [...gairmets, ...sigmets]) {
+    if (!record) continue;
+    const validFrom = timestampMs(record.validFrom);
+    const validTo = timestampMs(record.validTo);
+    if (validTo !== null && now > validTo) continue;
+    if (validFrom !== null && now + 360 * 60000 < validFrom) continue;
+    const center = geometryCenterAndRadius(record.geometry);
+    if (!center) continue;
+    const hazardType = String(record.hazardType || "").toLowerCase();
+    zones.push({
+      id: `INF-${String(record.sourceId || record.product || zoneIndex).replace(/[^A-Z0-9-]/gi, "-")}-${zoneIndex}`,
+      origin: "inferred-live",
+      hazardType:
+        hazardType.includes("conv")
+          ? "convective"
+          : hazardType.includes("turb")
+            ? "turbulence"
+            : hazardType.includes("ice")
+              ? "icing"
+              : hazardType.includes("ifr")
+                ? "ifr"
+                : hazardType || "advisory",
+      lat: center.lat,
+      lon: center.lon,
+      radiusNm: center.radiusNm,
+      geometry: record.geometry,
+      validFrom: record.validFrom,
+      validTo: record.validTo,
+      minAltFt: record.minAltFt ?? null,
+      maxAltFt: record.maxAltFt ?? null,
+      sources: [
+        record.sourceId || record.product,
+        record.rawText || record.hazardType || record.product,
+      ].filter(Boolean),
+      sourceProducts: [record.product].filter(Boolean),
+    });
+    zoneIndex += 1;
+  }
+
+  for (const metar of metars) {
+    const stationId = metar.stationId || metar.station;
+    const airport =
+      FLORIDA_AIRPORTS[stationId] ||
+      Object.values(FLORIDA_AIRPORTS).find(
+        (candidate) => candidate.metar_station_id === stationId
+      );
+    if (!airport) continue;
+    const text = `${metar.rawOb || ""} ${metar.weather?.wxString || ""}`.toUpperCase();
+    const gustSpread =
+      typeof metar.weather?.wgst === "number" &&
+      typeof metar.weather?.wspd === "number"
+        ? metar.weather.wgst - metar.weather.wspd
+        : 0;
+    const cues = [];
+    if (/\bTS\b|VCTS|CB|SQ|HEAVY\s+RA|\+\s*RA/.test(text)) cues.push("TS/VCTS/CB/squalls/heavy rain");
+    if (gustSpread >= 15) cues.push(`gust-spread-${gustSpread}kt`);
+    if (
+      (metar.weather?.ceiling_ft !== null &&
+        metar.weather?.ceiling_ft !== undefined &&
+        metar.weather.ceiling_ft < 1000) ||
+      (typeof metar.weather?.visib === "number" && metar.weather.visib < 3)
+    ) {
+      cues.push("localized-IFR-LIFR");
+    }
+    if (cues.length === 0) continue;
+    zones.push({
+      id: `INF-METAR-${stationId}-${zoneIndex}`,
+      origin: "inferred-live",
+      hazardType: cues.includes("localized-IFR-LIFR")
+        ? "ifr_lifr"
+        : "convective",
+      lat: airport.lat,
+      lon: airport.lon,
+      radiusNm: 12,
+      sources: [stationId, ...cues],
+      sourceProducts: ["metar"],
+      validFrom: metar.observedAt || metar.observedIso || null,
+      validTo: null,
+    });
+    zoneIndex += 1;
+  }
+
+  for (const taf of tafs) {
+    const stationId = taf.stationId;
+    const airport = FLORIDA_AIRPORTS[stationId];
+    if (!airport) continue;
+    const text = `${taf.rawText || ""} ${(taf.tafPeriods || [])
+      .map((period) => `${period.changeType || ""} ${period.rawText || ""}`)
+      .join(" ")}`.toUpperCase();
+    const activePeriods = (taf.tafPeriods || []).filter((period) => {
+      const from = timestampMs(period.fromTime);
+      const to = timestampMs(period.toTime);
+      return (
+        (from === null || now >= from) &&
+        (to === null || now <= to)
+      );
+    });
+    const cues = [];
+    if (/TS|VCTS|CB|SQ|\+RA|HEAVY\s+RA/.test(text)) cues.push("TS/VCTS/CB/TSRA cue");
+    if (
+      activePeriods.some(
+        (period) =>
+          (period.ceilingFt !== null &&
+            period.ceilingFt !== undefined &&
+            period.ceilingFt < 1000) ||
+          (typeof period.visibilitySm === "number" && period.visibilitySm < 3)
+      )
+    ) {
+      cues.push("TAF-IFR-LIFR");
+    }
+    const gustSpread = activePeriods.reduce((largest, period) => {
+      const spread =
+        typeof period.gustKt === "number" && typeof period.windKt === "number"
+          ? period.gustKt - period.windKt
+          : 0;
+      return Math.max(largest, spread);
+    }, 0);
+    if (gustSpread >= 15) cues.push(`TAF-gust-spread-${gustSpread}kt`);
+    if (cues.length === 0) continue;
+    zones.push({
+      id: `INF-TAF-${stationId}-${zoneIndex}`,
+      origin: "inferred-live",
+      hazardType: cues.includes("TAF-IFR-LIFR") ? "ifr_lifr" : "convective",
+      lat: airport.lat,
+      lon: airport.lon,
+      radiusNm: 15,
+      sources: [stationId, ...cues],
+      sourceProducts: ["taf"],
+      validFrom: taf.validFrom || null,
+      validTo: taf.validTo || null,
+    });
+    zoneIndex += 1;
+  }
+
+  const unique = new Map();
+  for (const zone of zones) {
+    const key = `${zone.lat.toFixed(2)}:${zone.lon.toFixed(2)}:${zone.hazardType}`;
+    if (!unique.has(key)) {
+      unique.set(key, zone);
+    } else {
+      const existing = unique.get(key);
+      existing.sources = Array.from(
+        new Set([...(existing.sources || []), ...(zone.sources || [])])
+      );
+      existing.sourceProducts = Array.from(
+        new Set([...(existing.sourceProducts || []), ...(zone.sourceProducts || [])])
+      );
+      existing.radiusNm = Math.max(existing.radiusNm || 0, zone.radiusNm || 0);
+    }
+  }
+  return Array.from(unique.values());
+}
+
 export function normalizeHazardFeature(feature, product) {
   const properties = feature?.properties || feature || {};
   const minAltFt = properties.minAltFt ?? properties.base;
   const maxAltFt = properties.maxAltFt ?? properties.top;
   return {
+    sourceId:
+      properties.seriesId ||
+      properties.icaoId ||
+      properties.id ||
+      feature?.id ||
+      null,
     product,
     validFrom: properties.validTimeFrom || properties.validFrom || properties.valid_start || null,
     validTo: properties.validTimeTo || properties.validTo || properties.valid_end || null,

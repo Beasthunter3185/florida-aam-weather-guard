@@ -90,6 +90,9 @@ function requestJson(url) {
         Accept: "application/geo+json, application/json",
       },
     });
+    if (response.status === 204) {
+      return [];
+    }
     if (!response.ok) {
       throw new Error(`AviationWeather.gov request failed (HTTP ${response.status})`);
     }
@@ -244,6 +247,25 @@ async function fetchProductOnce(product, urlFactory, normalizer = (row) => row) 
     const rows = [];
     for (const url of urlFactory()) {
       rows.push(...asRows(await requestJson(url)));
+    }
+    if (
+      rows.length === 0 &&
+      ["metar", "taf"].includes(product)
+    ) {
+      const fallback = cached || (await readDiskSnapshot(product));
+      if (fallback) {
+        const cacheSnapshot = {
+          ...fallback,
+          data: fallback.data.map((record) =>
+            addItemFreshness({ ...record, source: "cache-fallback" }, product)
+          ),
+          source: "cache-fallback",
+          fetchedAt: fallback.fetchedAt,
+          error: "AviationWeather.gov returned HTTP 204 (no METAR/TAF records).",
+        };
+        memoryCache.set(product, cacheSnapshot);
+        return cacheSnapshot;
+      }
     }
     const fetchedAt = new Date().toISOString();
     const snapshot = {

@@ -194,6 +194,10 @@ export function classifyHoldingAndManeuvers({
       extra_distance_nm: option.extra_distance_nm ?? 0,
       extra_minutes: option.extra_minutes ?? 0,
       resulting_battery_pct: option.resulting_battery_pct ?? null,
+      battery_estimated:
+        option.battery_estimated === true ||
+        dataMissing ||
+        typeof option.resulting_battery_pct !== "number",
       holding_profile: holdingProfile,
       not_modeled: [
         "runway length/surface",

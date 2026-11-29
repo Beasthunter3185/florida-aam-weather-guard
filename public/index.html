@@ -707,6 +707,10 @@
   <div id="maneuverCard" class="frat-grid">
     <div class="maneuver-card">Run an assessment to classify maneuvers.</div>
   </div>
+  <div class="disclaimer-bar">
+    <strong>Scope &amp; Pilot Authority:</strong> Runway length/surface, NOTAMs,
+    ATC clearances, lighting, and charging/vertiport availability are not modeled.
+  </div>
   <h3>Florida Airport Weather &amp; Forecast</h3>
   <pre id="weatherProductSummary" class="result-summary">Airport weather and forecast frames appear after a live assessment.</pre>
 
@@ -1278,11 +1282,7 @@
         const rangeNm = Number(aircraft?.battery_range_nm);
         const cruiseSpeedKt = Number(aircraft?.cruise_speed_kt);
         const flownNm = Number(baseEntry.flown_nm);
-        const staleTelemetry = baseEntry.risk?.triggers?.includes(
-          "STALE_OR_MISSING_TELEMETRY"
-        );
         if (
-          staleTelemetry ||
           !Number.isFinite(rangeNm) ||
           rangeNm <= 0 ||
           !Number.isFinite(cruiseSpeedKt) ||
@@ -1439,6 +1439,11 @@
         const flownNm = Number(baseEntry.flown_nm) || 0;
         const airborne = flownNm > 0.1;
         const currentDestination = activeDestinationPoint || destPoint;
+        const batteryEstimated =
+          Array.isArray(baseEntry.risk?.triggers) &&
+          baseEntry.risk.triggers.some(
+            (trigger) => String(trigger).includes("STALE_OR_MISSING_TELEMETRY")
+          );
 
         return sourceOptions.filter(Boolean).map((option) => {
           let kind = option.kind;
@@ -1614,6 +1619,12 @@
             1,
             Number(option.extra_minutes) || step
           );
+          const batteryDisplay =
+            projectedBatteryPct === null
+              ? "unknown"
+              : batteryEstimated
+                ? `~${projectedBatteryPct}% (est.)`
+                : `${projectedBatteryPct}%`;
           const title =
             kind === "ground_hold"
               ? `Hold on Ground (${holdMinutes} min)`
@@ -1684,28 +1695,28 @@
               : kind === "hold"
               ? projectedBatteryPct === null
                 ? "Remain at the current position and reassess; battery reserve cannot be verified."
-                : `Remain at the current position for ${holdMinutes} min, then complete the route; projected battery ${projectedBatteryPct}% (reserve ${reservePct}%).`
+                : `Remain at the current position for ${holdMinutes} min, then complete the route; projected battery ${batteryDisplay} (reserve ${reservePct}%).`
               : kind === "risky_direct"
-              ? `Maintains the direct track through the hazard; projected battery ${projectedBatteryPct ?? "?"}%. High exposure to gusts, crosswind, or convection.`
+              ? `Maintains the direct track through the hazard; projected battery ${batteryDisplay}. High exposure to gusts, crosswind, or convection.`
               : projectedBatteryPct === null
               ? `${option.title}: battery reserve cannot be verified from the current telemetry.`
               : kind === "divert"
-              ? `${alternateName}: divert leg ~${option.divert_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes ?? option.divert_leg_minutes ?? "?"} min total; +${option.extra_minutes || 0} min vs. planned); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${
+              ? `${alternateName}: divert leg ~${option.divert_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes ?? option.divert_leg_minutes ?? "?"} min total; +${option.extra_minutes || 0} min vs. planned); projected arrival battery ${batteryDisplay} (reserve ${reservePct}%).${
                   option.escape_exit_minutes
                     ? ` Estimated cell exit in ${option.escape_exit_minutes} min.`
                     : ""
                 }${option.nearest_airport_override ? " Airport/runway suitability, NOTAMs, and services are not modeled." : ""}${liveWeatherNote}${hazardNote}`
               : kind === "skirt"
-              ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min${avgGroundspeedText}${relativeSpeedText}); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${corridorNote}${forecastNote}${economyNote}${
+              ? `Adds ~${option.extra_distance_nm ?? "?"} NM (+${option.extra_minutes || 0} min${avgGroundspeedText}${relativeSpeedText}); projected arrival battery ${batteryDisplay} (reserve ${reservePct}%).${corridorNote}${forecastNote}${economyNote}${
                   Number.isFinite(Number(option.hazard_check_segment_count))
                     ? " The target cell is screened along the full route; other cells are reevaluated as the flight progresses."
                     : ""
                 }${hazardNote}`
               : kind === "return"
-              ? `Return leg ~${option.return_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes || "?"} min); projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${hazardNote}`
+              ? `Return leg ~${option.return_leg_nm ?? "?"} NM (~${option.remaining_flight_minutes || "?"} min); projected arrival battery ${batteryDisplay} (reserve ${reservePct}%).${hazardNote}`
               : kind === "escape"
-              ? `Estimated cell exit in ${option.escape_exit_minutes ?? "?"} min at ~${option.relative_exit_speed_kt ?? "?"} kt relative separation using a simplified moving-cell model; projected battery ${projectedBatteryPct}% (reserve ${reservePct}%). Not a real-world escape guarantee.${hazardNote}`
-              : `${option.title}: projected arrival battery ${projectedBatteryPct}% (reserve ${reservePct}%).${
+              ? `Estimated cell exit in ${option.escape_exit_minutes ?? "?"} min at ~${option.relative_exit_speed_kt ?? "?"} kt relative separation using a simplified moving-cell model; projected battery ${batteryDisplay} (reserve ${reservePct}%). Not a real-world escape guarantee.${hazardNote}`
+              : `${option.title}: projected arrival battery ${batteryDisplay} (reserve ${reservePct}%).${
                   hazardNote
                 }`;
 
@@ -1715,6 +1726,7 @@
             title,
             feasible,
             resulting_battery_pct: projectedBatteryPct,
+              battery_estimated: batteryEstimated,
             route_waypoints: routeWaypoints,
             intersected_event_ids: pathHazards.map((event) => event.eventId),
             intersected_event_details: pathHazards,
@@ -2479,6 +2491,7 @@
       .bindTooltip("Aircraft (T+0m)", { direction: "top" });
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
+    const inferredHazardGroup = L.layerGroup().addTo(map);
     const cloudLayerGroup = L.layerGroup().addTo(map);
     const corridorOverlayGroup = L.layerGroup().addTo(map);
 
@@ -2492,8 +2505,10 @@
     showWeatherToggle.addEventListener("change", () => {
       if (showWeatherToggle.checked) {
         if (!map.hasLayer(weatherOverlayGroup)) weatherOverlayGroup.addTo(map);
+        if (!map.hasLayer(inferredHazardGroup)) inferredHazardGroup.addTo(map);
       } else {
         if (map.hasLayer(weatherOverlayGroup)) map.removeLayer(weatherOverlayGroup);
+        if (map.hasLayer(inferredHazardGroup)) map.removeLayer(inferredHazardGroup);
       }
     });
     showCloudToggle.addEventListener("change", () => {
@@ -3706,7 +3721,7 @@
             const batteryText =
               opt.resulting_battery_pct !== null &&
               opt.resulting_battery_pct !== undefined
-                ? `${opt.resulting_battery_pct}% bat`
+                ? `${opt.battery_estimated ? "~" : ""}${opt.resulting_battery_pct}% bat${opt.battery_estimated ? " (est.)" : ""}`
                 : "battery unknown";
             return `
               <div class="option-card ${isOpt ? "optimal" : ""}">
@@ -4029,8 +4044,40 @@
       }
       renderWeatherProductSummary(minute);
       renderCorridorAndCloudLayers();
+      renderInferredHazardZones();
       renderEventList();
       renderWeatherOverlays();
+    }
+
+    function renderInferredHazardZones() {
+      inferredHazardGroup.clearLayers();
+      if (!showWeatherToggle.checked) return;
+      const zones =
+        lastAssessment?.weather_products?.inferred_hazard_zones ||
+        lastAssessment?.inferred_hazard_zones ||
+        [];
+      for (const zone of zones) {
+        const color =
+          zone.hazardType?.includes("ifr") ||
+          zone.hazardType?.includes("turb") ||
+          zone.hazardType?.includes("ice")
+            ? "#dc2626"
+            : "#d97706";
+        L.circle([zone.lat, zone.lon], {
+          pane: "cloudPane",
+          radius: Math.max(8, Number(zone.radiusNm) || 12) * 1852,
+          color,
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.16,
+          dashArray: "6, 4",
+        })
+          .addTo(inferredHazardGroup)
+          .bindTooltip(
+            `Inferred Live Hazard · ${zone.hazardType} · Sources: ${(zone.sources || []).join(", ")}`,
+            { sticky: true }
+          );
+      }
     }
 
     function renderPreflightAndManeuverCards() {
@@ -4122,10 +4169,14 @@
         badge.textContent = `${maneuver.bucket}${maneuver.feasible ? "" : " · infeasible"}`;
         card.appendChild(badge);
         const detail = document.createElement("p");
+        const batteryDisplay =
+          maneuver.resulting_battery_pct === null ||
+          maneuver.resulting_battery_pct === undefined
+            ? "unknown"
+            : `${maneuver.battery_estimated ? "~" : ""}${maneuver.resulting_battery_pct}%${maneuver.battery_estimated ? " (est.)" : ""}`;
         detail.textContent =
           `${maneuver.reason} Extra: ${maneuver.extra_distance_nm ?? 0} NM / ` +
-          `${maneuver.extra_minutes ?? 0} min; projected battery: ` +
-          `${maneuver.resulting_battery_pct ?? "unknown"}%.`;
+          `${maneuver.extra_minutes ?? 0} min; projected battery: ${batteryDisplay}.`;
         card.appendChild(detail);
         if (maneuver.holding_profile) {
           const hold = document.createElement("p");
@@ -4135,9 +4186,6 @@
             `${maneuver.holding_profile.estimated_energy_burn_pct ?? "unknown"}% energy burn.`;
           card.appendChild(hold);
         }
-        const note = document.createElement("p");
-        note.textContent = "Not Modeled: runway length/surface, NOTAMs, ATC clearances, lighting, and charging/vertiport availability.";
-        card.appendChild(note);
         maneuverCard.appendChild(card);
       }
     }
@@ -4386,6 +4434,15 @@
         output.textContent = [
           data.storm_label || "Assessment complete",
           riskSummary,
+          data.dataQuality?.reasons?.length
+            ? `Data quality: ${data.dataQuality.reasons
+                .filter((reason) => ["missing", "expired", "aging"].includes(reason.status))
+                .slice(0, 6)
+                .map((reason) =>
+                  `${reason.type}${reason.stationId ? ` ${reason.stationId}` : ""}: ${reason.status}${reason.ageMinutes !== null && reason.ageMinutes !== undefined ? ` (${reason.ageMinutes} min)` : ""}${reason.regionalProxy ? ` via ${reason.proxyStationId} (${reason.distanceNm ?? "?"} NM)` : ""}`
+                )
+                .join("; ") || "all required feeds nominal"}`
+            : "Data quality: nominal",
           timelineCount
             ? `Interactive timeline ready with ${timelineCount} time points below.`
             : "",
@@ -4547,6 +4604,7 @@
         },
         preflight_frats: assessment.preflight_frats,
         maneuver_classification: assessment.maneuver_classification,
+        dataQuality: assessment.dataQuality,
         weather_products: assessment.weather_products
           ? {
               source: assessment.weather_products.source,
