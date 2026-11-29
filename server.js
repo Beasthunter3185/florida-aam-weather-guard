@@ -6,6 +6,8 @@ import { FLORIDA_AIRPORTS, getAirport } from "./data/floridaAirports.js";
 import { assessDataFreshness, assessObservationCoverage } from "./services/dataFreshness.js";
 import { fetchWeatherSnapshot } from "./services/weatherIngestion.js";
 import { buildForecastFrames } from "./engine/cloudAndHazardLayers.js";
+import { buildPreflightFRAT } from "./fratAutoFill.js";
+import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
@@ -181,6 +183,7 @@ app.post("/api/assess", async (req, res) => {
     station = "KLAL",
     origin = null,
     destination = null,
+    alternate = null,
     route_distance_nm = 35,
     flight_heading_deg = 65,
     data_age_minutes = 5,
@@ -203,6 +206,10 @@ app.post("/api/assess", async (req, res) => {
     String(station || "KLAL")
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, "") || "KLAL";
+  const cleanAlternate =
+    String(alternate || "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "") || null;
 
   let weather = CLEAR_BASELINE_WEATHER;
   let stormLabel = CLEAR_BASELINE_WEATHER.label;
@@ -269,6 +276,21 @@ app.post("/api/assess", async (req, res) => {
         actionThreshold: safeActionThreshold,
         stepMinutes: safeStepMinutes,
       });
+      const frats = buildPreflightFRAT({
+        aircraft,
+        origin,
+        destination,
+        alternate: cleanAlternate ? getAirport(cleanAlternate) : null,
+        metarsByStation: {},
+        liveMode: false,
+        weatherEventCount: weather_events.length,
+      });
+      const maneuvers = classifyHoldingAndManeuvers({
+        aircraft,
+        risk,
+        candidateAirports: [],
+        dataMissing: true,
+      });
 
       return res.json({
         aircraft,
@@ -277,6 +299,8 @@ app.post("/api/assess", async (req, res) => {
         live_error: err.message,
         risk,
         simulation,
+        preflight_frats: frats,
+        maneuver_classification: maneuvers,
         weather_products: weatherSnapshot
           ? {
               source: weatherSnapshot.metar.source,
@@ -340,7 +364,83 @@ app.post("/api/assess", async (req, res) => {
         airsigmets: weatherSnapshot?.airsigmet?.data || [],
         fetchedAt: weatherSnapshot?.fetchedAt,
       })
-    : [];
+    : simulation.timeline.map((step) => {
+        const score = Number(step.risk?.score || 0);
+        const batteryPct =
+          typeof aircraft.battery_range_nm === "number" &&
+          aircraft.battery_range_nm > 0
+            ? Number(
+                Math.max(
+                  0,
+                  100 -
+                    ((Number(step.flown_nm) || 0) /
+                      aircraft.battery_range_nm) *
+                      100
+                ).toFixed(1)
+              )
+            : null;
+        return {
+          time_minute: step.time_minute,
+          valid_at: new Date().toISOString(),
+          status: score >= 80 ? "RED" : score >= 50 ? "YELLOW" : "GREEN",
+          weather_source: step.weather_source,
+          wind_kt: step.risk?.metrics?.wind_kt ?? null,
+          gust_kt: step.risk?.metrics?.gust_kt ?? null,
+          crosswind_kt: step.risk?.metrics?.crosswind_kt ?? null,
+          visibility_sm: step.risk?.metrics?.vis_sm ?? null,
+          ceiling_ft: step.risk?.metrics?.ceiling_ft ?? null,
+          freshness_state: "canned-simulation",
+          needsSafeHold: false,
+          projected_battery_pct: batteryPct,
+          active_hazards: Array.isArray(step.active_event_ids)
+            ? step.active_event_ids.map((id) => ({
+                product: "modeled-weather-cell",
+                hazardType: id,
+              }))
+            : [],
+          nearby_pireps: [],
+          pirep_absence_is_clear_air_evidence: false,
+        };
+      });
+  const selectedAlternateAirport = cleanAlternate
+    ? getAirport(cleanAlternate)
+    : airportEvaluations.find(
+        (airport) =>
+          airport.icao &&
+          airport.icao !== origin?.code &&
+          airport.icao !== destination?.code &&
+          airport.viable
+      ) || airportEvaluations[0] || null;
+  const preflightFRAT = buildPreflightFRAT({
+    aircraft,
+    origin,
+    destination,
+    alternate: selectedAlternateAirport,
+    metarsByStation: liveMetarsByStation || {},
+    tafs: weatherSnapshot?.taf?.data || [],
+    pireps: weatherSnapshot?.pirep?.data || [],
+    gairmets: weatherSnapshot?.gairmet?.data || [],
+    airsigmets: weatherSnapshot?.airsigmet?.data || [],
+    forecastFrame:
+      forecastFrames.length > 0
+        ? forecastFrames[0]
+        : null,
+    candidateAirports: airportEvaluations,
+    liveMode: usesLiveZones,
+    weatherEventCount: weather_events.length,
+  });
+  const maneuverClassification = classifyHoldingAndManeuvers({
+    aircraft,
+    risk,
+    forecastFrame:
+      forecastFrames.length > 0
+        ? forecastFrames[0]
+        : null,
+    candidateAirports: airportEvaluations,
+    dataMissing:
+      !usesLiveZones ||
+      preflightFRAT.status === "HOLD",
+  });
 
   res.json({
     aircraft,
@@ -349,6 +449,8 @@ app.post("/api/assess", async (req, res) => {
     live_meta: liveMeta,
     risk,
     simulation,
+    preflight_frats: preflightFRAT,
+    maneuver_classification: maneuverClassification,
     weather_products: usesLiveZones
       ? {
           source: weatherSnapshot?.metar?.source || "unavailable",
@@ -367,7 +469,14 @@ app.post("/api/assess", async (req, res) => {
             ])
           ),
         }
-      : null,
+      : {
+          source: "canned-simulation",
+          fetchedAt: null,
+          airports: [],
+          forecast_frames: forecastFrames,
+          candidate_airports: [],
+          product_status: {},
+        },
   });
 });
 
@@ -432,6 +541,8 @@ function compactBriefingAssessment(input) {
   const optimal = risk.optimal_decision || {};
   const overallRisk = input.overall_risk || {};
   const weatherProducts = input.weather_products || null;
+  const frat = input.preflight_frats || null;
+  const maneuvers = input.maneuver_classification || null;
 
   return {
     aircraft: {
@@ -594,6 +705,53 @@ function compactBriefingAssessment(input) {
             : [],
         }
       : null,
+    preflight_frats: frat
+      ? {
+          overall_score: briefingNumber(frat.overall_score),
+          status: briefingText(frat.status, 20),
+          safe_to_continue: frat.safe_to_continue === true,
+          origin: frat.origin,
+          destination: frat.destination,
+          alternate: frat.alternate,
+          PAVE: Object.fromEntries(
+            Object.entries(frat.PAVE || {}).map(([category, value]) => [
+              category,
+              {
+                status: briefingText(value?.status, 20),
+                score: briefingNumber(value?.score),
+                factors: Array.isArray(value?.factors)
+                  ? value.factors.slice(0, 6).map((factor) => briefingText(factor, 160))
+                  : [],
+              },
+            ])
+          ),
+          data_caveats: frat.data_caveats || null,
+        }
+      : null,
+    maneuver_classification: maneuvers
+      ? {
+          overall_status: briefingText(maneuvers.overall_status, 40),
+          classifications: Array.isArray(maneuvers.classifications)
+            ? maneuvers.classifications.slice(0, 10).map((maneuver) => ({
+                id: briefingText(maneuver.id, 80),
+                title: briefingText(maneuver.title, 120),
+                kind: briefingText(maneuver.kind, 40),
+                bucket: briefingText(maneuver.bucket, 40),
+                feasible: maneuver.feasible === true,
+                reason: briefingText(maneuver.reason, 240),
+                extra_distance_nm: briefingNumber(maneuver.extra_distance_nm),
+                extra_minutes: briefingNumber(maneuver.extra_minutes),
+                resulting_battery_pct: briefingNumber(
+                  maneuver.resulting_battery_pct
+                ),
+                holding_profile: maneuver.holding_profile || null,
+              }))
+            : [],
+          not_modeled: Array.isArray(maneuvers.not_modeled)
+            ? maneuvers.not_modeled
+            : [],
+        }
+      : null,
   };
 }
 
@@ -655,10 +813,21 @@ function buildFallbackBriefing(assessment) {
   const pirepText = frame
     ? ` Nearby PIREPs: ${frame.nearby_pireps?.length || 0}; no PIREP does not prove smooth or clear air.`
     : "";
+  const frat = assessment.preflight_frats;
+  const fratText = frat
+    ? ` Preflight FRAT: ${frat.status} (${frat.overall_score}/100), with PAVE pilot ${frat.PAVE?.Pilot?.status || "unknown"}, aircraft ${frat.PAVE?.Aircraft?.status || "unknown"}, environment ${frat.PAVE?.Environment?.status || "unknown"}, and external ${frat.PAVE?.External?.status || "unknown"}.`
+    : "";
+  const maneuvers = assessment.maneuver_classification;
+  const maneuverText = maneuvers?.classifications?.length
+    ? ` Maneuver buckets: ${maneuvers.classifications
+        .slice(0, 5)
+        .map((item) => `${item.title} = ${item.bucket}`)
+        .join("; ")}.`
+    : "";
 
   return (
     `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
-    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${airportsText} ` +
+    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${fratText}${maneuverText}${airportsText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
@@ -684,7 +853,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain freshness/source caveats, distinguish observed weather from forecast data, and never describe absent PIREPs as proof of smooth or clear air. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks, and remind the pilot that human approval is required.",
+    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain freshness/source caveats, distinguish observed weather from forecast data, and never describe absent PIREPs as proof of smooth or clear air. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks. Summarize the supplied PAVE FRAT and the 5-bucket maneuver classifications, including holding lap energy/drift only when supplied, and remind the pilot that human approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 

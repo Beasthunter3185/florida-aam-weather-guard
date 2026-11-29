@@ -223,6 +223,53 @@
       border-radius: 8px;
       white-space: pre-line;
     }
+    .briefing-output {
+      min-height: 5rem;
+      padding: 0.85rem 1rem;
+      margin-top: 0.5rem;
+      background: #eef6fd;
+      border: 1px solid #c6d9eb;
+      border-left: 4px solid #2585c2;
+      border-radius: 8px;
+    }
+    .briefing-output h3 {
+      margin: 0.25rem 0 0.5rem;
+      color: #123b62;
+    }
+    .briefing-output ul {
+      margin: 0.35rem 0 0.6rem;
+      padding-left: 1.35rem;
+    }
+    .briefing-output p { margin: 0.35rem 0; }
+    .frat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.65rem;
+      margin-top: 0.5rem;
+    }
+    .frat-card,
+    .maneuver-card {
+      background: #ffffff;
+      border: 1px solid #c6d9eb;
+      border-radius: 8px;
+      padding: 0.7rem 0.8rem;
+    }
+    .frat-status,
+    .bucket {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 0.12rem 0.48rem;
+      font-size: 0.78rem;
+      font-weight: 800;
+    }
+    .status-safe { background: #dcfce7; color: #166534; }
+    .status-caution { background: #fef9c3; color: #854d0e; }
+    .status-hold { background: #fee2e2; color: #991b1b; }
+    .bucket-cannot,
+    .bucket-should-not { background: #fee2e2; color: #991b1b; }
+    .bucket-must,
+    .bucket-can { background: #dcfce7; color: #166534; }
+    .bucket-may { background: #fef9c3; color: #854d0e; }
     .prompt-conditions {
       padding: 0.6rem 0.75rem;
       margin-top: 0.6rem;
@@ -551,6 +598,29 @@
       </div>
     </div>
 
+    <div class="panel">
+      <div class="panel-header">
+        <strong>Map / Corridor Layers</strong>
+        <div class="pick-row">
+          <label class="inline-check">
+            <input type="checkbox" id="showAirportsToggle" checked />
+            Airports &amp; zones
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="showWeatherToggle" checked />
+            Weather cells
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="showCloudToggle" checked />
+            Cloud / ceiling
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="showCorridorToggle" checked />
+            T+x corridor
+          </label>
+        </div>
+      </div>
+    </div>
     <div id="map" aria-label="Florida AAM corridor map"></div>
 
     <div class="panel">
@@ -596,6 +666,12 @@
           <option value="KJAX">Jacksonville International (KJAX)</option>
         </select>
       </label>
+      <label>
+        Alternate / Precautionary Field
+        <select id="alternate_preset">
+          <option value="">Automatic Viable Candidate</option>
+        </select>
+      </label>
 
       <div>
         <label for="route_distance_nm">Route Distance (NM)</label>
@@ -623,11 +699,21 @@
   <div id="output" class="result-summary" role="status" aria-live="polite">
     Submit the form to run an assessment.
   </div>
+  <h3>Preflight FRAT (Auto-Filled)</h3>
+  <div id="fratCard" class="frat-grid">
+    <div class="frat-card">Run an assessment to auto-fill PAVE factors.</div>
+  </div>
+  <h3>5-Bucket Maneuver Classification</h3>
+  <div id="maneuverCard" class="frat-grid">
+    <div class="maneuver-card">Run an assessment to classify maneuvers.</div>
+  </div>
   <h3>Florida Airport Weather &amp; Forecast</h3>
   <pre id="weatherProductSummary" class="result-summary">Airport weather and forecast frames appear after a live assessment.</pre>
 
   <h2>Plain-English Briefing</h2>
-  <pre id="briefingOutput">Run an assessment first, then click "Generate Plain-English Briefing".</pre>
+  <div id="briefingOutput" class="briefing-output">
+    Run an assessment first, then click "Generate Plain-English Briefing".
+  </div>
 
   <script
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -687,6 +773,7 @@
     const LIVE_METAR_CACHE_TTL_MS = 5 * 60 * 1000;
     const actionThresholdInput = document.getElementById("action_threshold");
     const stationSelect = document.getElementById("station");
+    const alternateSelect = document.getElementById("alternate_preset");
     const originSelect = document.getElementById("origin_preset");
     const destSelect = document.getElementById("destination_preset");
     const airportCatalogByCode = {};
@@ -709,7 +796,7 @@
             ? ""
             : ` · METAR ref ${airport.metar_station_id} (nearest station)`
         }`;
-        for (const select of [originSelect, destSelect]) {
+        for (const select of [originSelect, destSelect, alternateSelect]) {
           let option = Array.from(select.options).find(
             (candidate) => candidate.value === airport.icao
           );
@@ -770,9 +857,15 @@
     const decisionPromptPanel = document.getElementById("decisionPromptPanel");
     const stepSummary = document.getElementById("stepSummary");
     const output = document.getElementById("output");
+    const fratCard = document.getElementById("fratCard");
+    const maneuverCard = document.getElementById("maneuverCard");
     const weatherProductSummary = document.getElementById("weatherProductSummary");
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
+    const showAirportsToggle = document.getElementById("showAirportsToggle");
+    const showWeatherToggle = document.getElementById("showWeatherToggle");
+    const showCloudToggle = document.getElementById("showCloudToggle");
+    const showCorridorToggle = document.getElementById("showCorridorToggle");
     const hoverHelpTooltip = document.createElement("div");
     hoverHelpTooltip.id = "hoverHelpTooltip";
     hoverHelpTooltip.className = "hover-help-tooltip";
@@ -2294,6 +2387,16 @@
     const map = L.map("map").setView([27.95, -81.45], 7);
     map.createPane("aircraftPane");
     map.getPane("aircraftPane").style.zIndex = "650";
+    map.createPane("routePane");
+    map.getPane("routePane").style.zIndex = "500";
+    map.createPane("stationPane");
+    map.getPane("stationPane").style.zIndex = "450";
+    map.createPane("cloudPane");
+    map.getPane("cloudPane").style.zIndex = "400";
+    map.getPane("cloudPane").style.pointerEvents = "none";
+    map.createPane("corridorPane");
+    map.getPane("corridorPane").style.zIndex = "350";
+    map.getPane("corridorPane").style.pointerEvents = "none";
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
       attribution: "&copy; OpenStreetMap contributors",
@@ -2305,6 +2408,7 @@
     Object.entries(STATION_ZONES).forEach(([code, st]) => {
       const circle = L.circle([st.lat, st.lon], {
         radius: st.zoneRadiusNm * 1852,
+        pane: "stationPane",
         color: "#64748b",
         weight: 1.5,
         dashArray: "4, 4",
@@ -2316,6 +2420,7 @@
 
       L.circleMarker([st.lat, st.lon], {
         radius: 5,
+        pane: "stationPane",
         color: "#334155",
         fillColor: "#f59e0b",
         fillOpacity: 0.9,
@@ -2350,11 +2455,12 @@
         [originPoint.lat, originPoint.lon],
         [destPoint.lat, destPoint.lon],
       ],
-      { color: "#111827", weight: 2.5, dashArray: "6, 6" }
+      { color: "#111827", weight: 2.5, dashArray: "6, 6", pane: "routePane" }
     ).addTo(map);
 
     const flownTrailLine = L.polyline([], {
       color: "#0f766e",
+      pane: "routePane",
       weight: 4,
       opacity: 0.9,
     }).addTo(map);
@@ -2373,6 +2479,39 @@
       .bindTooltip("Aircraft (T+0m)", { direction: "top" });
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
+    const cloudLayerGroup = L.layerGroup().addTo(map);
+    const corridorOverlayGroup = L.layerGroup().addTo(map);
+
+    showAirportsToggle.addEventListener("change", () => {
+      if (showAirportsToggle.checked) {
+        if (!map.hasLayer(stationZoneGroup)) stationZoneGroup.addTo(map);
+      } else {
+        if (map.hasLayer(stationZoneGroup)) map.removeLayer(stationZoneGroup);
+      }
+    });
+    showWeatherToggle.addEventListener("change", () => {
+      if (showWeatherToggle.checked) {
+        if (!map.hasLayer(weatherOverlayGroup)) weatherOverlayGroup.addTo(map);
+      } else {
+        if (map.hasLayer(weatherOverlayGroup)) map.removeLayer(weatherOverlayGroup);
+      }
+    });
+    showCloudToggle.addEventListener("change", () => {
+      if (showCloudToggle.checked) {
+        if (!map.hasLayer(cloudLayerGroup)) cloudLayerGroup.addTo(map);
+        renderCorridorAndCloudLayers();
+      } else if (map.hasLayer(cloudLayerGroup)) {
+        map.removeLayer(cloudLayerGroup);
+      }
+    });
+    showCorridorToggle.addEventListener("change", () => {
+      if (showCorridorToggle.checked) {
+        if (!map.hasLayer(corridorOverlayGroup)) corridorOverlayGroup.addTo(map);
+        renderCorridorAndCloudLayers();
+      } else if (map.hasLayer(corridorOverlayGroup)) {
+        map.removeLayer(corridorOverlayGroup);
+      }
+    });
 
     function setEndpointMarkersVisible(visible) {
       for (const marker of [originMarker, destMarker]) {
@@ -3889,8 +4028,200 @@
         timeReadout.textContent = `T+${minute}m`;
       }
       renderWeatherProductSummary(minute);
+      renderCorridorAndCloudLayers();
       renderEventList();
       renderWeatherOverlays();
+    }
+
+    function renderPreflightAndManeuverCards() {
+      const frat = lastAssessment?.preflight_frats;
+      fratCard.replaceChildren();
+      if (!frat) {
+        const empty = document.createElement("div");
+        empty.className = "frat-card";
+        empty.textContent = "Run an assessment to auto-fill PAVE factors.";
+        fratCard.appendChild(empty);
+      } else {
+        const statusClass =
+          frat.status === "HOLD"
+            ? "status-hold"
+            : frat.status === "CAUTION"
+              ? "status-caution"
+              : "status-safe";
+        const summary = document.createElement("div");
+        summary.className = "frat-card";
+        const title = document.createElement("strong");
+        title.textContent = `Overall: ${frat.status} (${frat.overall_score}/100)`;
+        summary.appendChild(title);
+        summary.appendChild(document.createElement("br"));
+        const badge = document.createElement("span");
+        badge.className = `frat-status ${statusClass}`;
+        badge.textContent = frat.safe_to_continue ? "Safe / Continue Candidate" : "Safe / Hold";
+        summary.appendChild(badge);
+        const route = document.createElement("p");
+        route.textContent =
+          `Route: ${frat.origin?.code || "Origin"} -> ${frat.destination?.code || "Destination"}; ` +
+          `Alternate: ${frat.alternate?.code || "Not selected"}`;
+        summary.appendChild(route);
+        fratCard.appendChild(summary);
+
+        for (const [category, value] of Object.entries(frat.PAVE || {})) {
+          const card = document.createElement("div");
+          card.className = "frat-card";
+          const heading = document.createElement("strong");
+          heading.textContent = category;
+          card.appendChild(heading);
+          card.appendChild(document.createElement("br"));
+          const badge = document.createElement("span");
+          const state = value.status === "HOLD"
+            ? "status-hold"
+            : value.status === "CAUTION"
+              ? "status-caution"
+              : "status-safe";
+          badge.className = `frat-status ${state}`;
+          badge.textContent = `${value.status} (${value.score}/100)`;
+          card.appendChild(badge);
+          const list = document.createElement("ul");
+          for (const factor of value.factors || []) {
+            const item = document.createElement("li");
+            item.textContent = factor;
+            list.appendChild(item);
+          }
+          card.appendChild(list);
+          fratCard.appendChild(card);
+        }
+      }
+
+      maneuverCard.replaceChildren();
+      const maneuvers = lastAssessment?.maneuver_classification;
+      if (!maneuvers?.classifications?.length) {
+        const empty = document.createElement("div");
+        empty.className = "maneuver-card";
+        empty.textContent = "Run an assessment to classify maneuvers.";
+        maneuverCard.appendChild(empty);
+        return;
+      }
+      for (const maneuver of maneuvers.classifications) {
+        const card = document.createElement("div");
+        card.className = "maneuver-card";
+        const title = document.createElement("strong");
+        title.textContent = maneuver.title || maneuver.id || "Maneuver";
+        card.appendChild(title);
+        card.appendChild(document.createElement("br"));
+        const badge = document.createElement("span");
+        const bucketClass =
+          maneuver.bucket === "Cannot Do" ||
+          maneuver.bucket === "Should Not Do"
+            ? "bucket-cannot"
+            : maneuver.bucket === "May Do"
+              ? "bucket-may"
+              : maneuver.bucket === "Must/Should Do"
+                ? "bucket-must"
+                : "bucket-can";
+        badge.className = `bucket ${bucketClass}`;
+        badge.textContent = `${maneuver.bucket}${maneuver.feasible ? "" : " · infeasible"}`;
+        card.appendChild(badge);
+        const detail = document.createElement("p");
+        detail.textContent =
+          `${maneuver.reason} Extra: ${maneuver.extra_distance_nm ?? 0} NM / ` +
+          `${maneuver.extra_minutes ?? 0} min; projected battery: ` +
+          `${maneuver.resulting_battery_pct ?? "unknown"}%.`;
+        card.appendChild(detail);
+        if (maneuver.holding_profile) {
+          const hold = document.createElement("p");
+          hold.textContent =
+            `Holding estimate: ${maneuver.holding_profile.lap_count} lap(s), ` +
+            `${maneuver.holding_profile.wind_drift_nm_per_lap} NM crosswind drift/lap, ` +
+            `${maneuver.holding_profile.estimated_energy_burn_pct ?? "unknown"}% energy burn.`;
+          card.appendChild(hold);
+        }
+        const note = document.createElement("p");
+        note.textContent = "Not Modeled: runway length/surface, NOTAMs, ATC clearances, lighting, and charging/vertiport availability.";
+        card.appendChild(note);
+        maneuverCard.appendChild(card);
+      }
+    }
+
+    function renderCorridorAndCloudLayers() {
+      corridorOverlayGroup.clearLayers();
+      cloudLayerGroup.clearLayers();
+      if (!showCorridorToggle.checked && !showCloudToggle.checked) return;
+
+      const sim = lastAssessment?.simulation;
+      const products = lastAssessment?.weather_products;
+      const frames = Array.isArray(products?.forecast_frames)
+        ? products.forecast_frames
+        : [];
+      const timeline = Array.isArray(sim?.timeline) ? sim.timeline : [];
+      if (timeline.length === 0) return;
+
+      if (showCorridorToggle.checked) {
+        for (let index = 1; index < timeline.length; index += 1) {
+          const previous = timeline[index - 1];
+          const current = timeline[index];
+          const frame =
+            frames.reduce(
+              (closest, candidate) =>
+                Math.abs(candidate.time_minute - current.time_minute) <
+                Math.abs((closest?.time_minute ?? Infinity) - current.time_minute)
+                  ? candidate
+                  : closest,
+              null
+            ) || null;
+          const status = frame?.status || "GREEN";
+          const color =
+            status === "RED"
+              ? "#dc2626"
+              : status === "YELLOW"
+                ? "#d97706"
+                : "#16a34a";
+          L.polyline(
+            [
+              [previous.aircraft_position?.lat ?? originPoint.lat, previous.aircraft_position?.lon ?? originPoint.lon],
+              [current.aircraft_position?.lat ?? destPoint.lat, current.aircraft_position?.lon ?? destPoint.lon],
+            ],
+            {
+              pane: "corridorPane",
+              color,
+              weight: 11,
+              opacity: 0.28,
+              interactive: false,
+            }
+          ).addTo(corridorOverlayGroup);
+        }
+      }
+
+      if (showCloudToggle.checked) {
+        const stride = Math.max(1, Math.ceil(timeline.length / 12));
+        for (let index = 0; index < timeline.length; index += stride) {
+          const entry = timeline[index];
+          const frame =
+            frames.reduce(
+              (closest, candidate) =>
+                Math.abs(candidate.time_minute - entry.time_minute) <
+                Math.abs((closest?.time_minute ?? Infinity) - entry.time_minute)
+                  ? candidate
+                  : closest,
+              null
+            ) || null;
+          const ceiling = Number(frame?.ceiling_ft);
+          if (!Number.isFinite(ceiling) || !entry.aircraft_position) continue;
+          const severe = ceiling < 1000;
+          const caution = ceiling < 3000;
+          L.circle(
+            [entry.aircraft_position.lat, entry.aircraft_position.lon],
+            {
+              pane: "cloudPane",
+              radius: 2.2 * 1852,
+              color: severe ? "#dc2626" : caution ? "#d97706" : "#60a5fa",
+              fillColor: severe ? "#dc2626" : caution ? "#d97706" : "#93c5fd",
+              fillOpacity: severe ? 0.26 : caution ? 0.18 : 0.08,
+              weight: 1,
+              interactive: false,
+            }
+          ).addTo(cloudLayerGroup);
+        }
+      }
     }
 
     function renderWeatherProductSummary(minute = currentSimMinute) {
@@ -4017,6 +4348,7 @@
             : null,
         storm_preset: stormSelect.value,
         station: stationSelect.value,
+        alternate: alternateSelect.value || null,
         origin: originPoint,
         destination: destPoint,
         route_distance_nm: Number(distanceInput.value),
@@ -4044,6 +4376,7 @@
         }
 
         lastAssessment = data;
+        renderPreflightAndManeuverCards();
         const timelineCount = Array.isArray(data.simulation?.timeline)
           ? data.simulation.timeline.length
           : 0;
@@ -4212,6 +4545,8 @@
           optimal_decision: risk.optimal_decision,
           pilot_options: options,
         },
+        preflight_frats: assessment.preflight_frats,
+        maneuver_classification: assessment.maneuver_classification,
         weather_products: assessment.weather_products
           ? {
               source: assessment.weather_products.source,
@@ -4242,6 +4577,70 @@
       };
     }
 
+    function appendFormattedInline(container, text) {
+      const parts = text.split(/(\*\*[^*]+\*\*)/g);
+      for (const part of parts) {
+        if (!part) continue;
+        if (part.startsWith("**") && part.endsWith("**")) {
+          const strong = document.createElement("strong");
+          strong.textContent = part.slice(2, -2);
+          container.appendChild(strong);
+        } else {
+          container.appendChild(document.createTextNode(part));
+        }
+      }
+    }
+
+    function renderFormattedBriefing(text, source) {
+      briefingOutput.replaceChildren();
+      const sourceLabel = document.createElement("p");
+      const sourceStrong = document.createElement("strong");
+      sourceStrong.textContent = "Briefing source:";
+      sourceLabel.appendChild(sourceStrong);
+      sourceLabel.appendChild(document.createTextNode(` ${source || "deterministic-fallback"}`));
+      briefingOutput.appendChild(sourceLabel);
+
+      const normalized = String(text || "No briefing returned.")
+        .replace(/\r/g, "")
+        .trim();
+      let list = null;
+      const lines = normalized.split("\n");
+      for (let rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+          list = null;
+          continue;
+        }
+        const bullet = /^[-*•]\s*/.exec(line);
+        if (bullet) {
+          if (!list) {
+            list = document.createElement("ul");
+            briefingOutput.appendChild(list);
+          }
+          const item = document.createElement("li");
+          appendFormattedInline(item, line.replace(/^[-*•]\s*/, ""));
+          list.appendChild(item);
+          continue;
+        }
+        list = null;
+        const heading = /^(Preflight FRAT|Maneuver Classification|Key Decision|Summary|Recommendation):?\s*(.*)$/i.exec(line);
+        if (heading) {
+          const h = document.createElement("h3");
+          h.textContent = heading[1];
+          briefingOutput.appendChild(h);
+          if (heading[2]) {
+            const p = document.createElement("p");
+            appendFormattedInline(p, heading[2]);
+            briefingOutput.appendChild(p);
+          }
+        } else {
+          const p = document.createElement("p");
+          appendFormattedInline(p, line);
+          briefingOutput.appendChild(p);
+        }
+      }
+    }
+
     briefingBtn.addEventListener("click", async () => {
       if (!lastAssessment) return;
 
@@ -4261,11 +4660,15 @@
           throw new Error(data.error || `Briefing failed (HTTP ${res.status})`);
         }
 
-        const header = data.source ? `\n\n` : "";
-        briefingOutput.textContent =
-          header + (data.briefing || "No briefing returned.");
+        renderFormattedBriefing(
+          data.briefing || "No briefing returned.",
+          data.source || "deterministic-fallback"
+        );
       } catch (err) {
-        briefingOutput.textContent = `Error: ${err.message}`;
+        briefingOutput.replaceChildren();
+        const p = document.createElement("p");
+        p.textContent = `Error: ${err.message}`;
+        briefingOutput.appendChild(p);
       } finally {
         if (lastAssessment) briefingBtn.disabled = false;
       }
