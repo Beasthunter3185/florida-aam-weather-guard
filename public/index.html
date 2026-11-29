@@ -270,6 +270,41 @@
     .bucket-must,
     .bucket-can { background: #dcfce7; color: #166534; }
     .bucket-may { background: #fef9c3; color: #854d0e; }
+    .workspace-switcher {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin: 0.75rem 0;
+    }
+    .workspace-switcher button.active-mode {
+      color: #ffffff;
+      background: var(--ocean-700);
+      border-color: var(--ocean-900);
+    }
+    .weather-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem 1rem;
+      align-items: center;
+      padding: 0.55rem 0.75rem;
+      margin: 0.55rem 0 0.75rem;
+      background: #f8fbff;
+      border: 1px solid #c6d9eb;
+      border-radius: 8px;
+      font-size: 0.82rem;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      white-space: nowrap;
+    }
+    .legend-swatch {
+      width: 0.85rem;
+      height: 0.85rem;
+      border-radius: 3px;
+      border: 1px solid rgba(15, 23, 42, 0.18);
+    }
     .prompt-conditions {
       padding: 0.6rem 0.75rem;
       margin-top: 0.6rem;
@@ -381,9 +416,20 @@
   <div class="disclaimer-bar" id="telemetryBanner">
     <strong>Educational simulation only:</strong> Weather falloff and aircraft performance/reserve values are simplified illustrative models, not aircraft operating data or flight guidance. Do not use for real-world dispatch or flight decisions.
   </div>
+  <div class="workspace-switcher" aria-label="Workspace mode">
+    <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (60-Min Forecast)</button>
+    <button type="button" id="flightModeBtn">Flight &amp; FRAT Decision Aid</button>
+  </div>
+  <div class="weather-legend" aria-label="Weather map legend">
+    <strong>Legend</strong>
+    <span class="legend-item"><span class="legend-swatch" style="background:#16a34a"></span>Go / VFR</span>
+    <span class="legend-item"><span class="legend-swatch" style="background:#d97706"></span>Caution / MVFR</span>
+    <span class="legend-item"><span class="legend-swatch" style="background:#dc2626"></span>No-Go / IFR / Hazard</span>
+    <span class="legend-item"><span class="legend-swatch" style="background:#93c5fd"></span>Cloud / Ceiling</span>
+  </div>
 
   <form id="assessForm">
-    <div class="grid-3">
+    <div class="grid-3 flight-only" id="routeSettingsGrid">
       <label>
         Aircraft Preset
         <select id="aircraft_preset">
@@ -420,7 +466,7 @@
       </label>
     </div>
 
-    <div id="customAircraftPanel" class="panel hidden">
+    <div id="customAircraftPanel" class="panel hidden flight-only">
       <strong>Custom aircraft profile</strong>
       <div class="hint">
         These generic simulation values do not represent certified aircraft limits or fuel/battery performance. Trainer profiles use the same simplified range-based energy model as the electric profiles.
@@ -459,7 +505,7 @@
       </fieldset>
     </div>
 
-    <div class="grid-2">
+    <div class="grid-2 flight-only" id="originDestinationGrid">
       <div>
         <label for="origin_preset">Flying From (Origin)</label>
         <select id="origin_preset">
@@ -505,7 +551,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel flight-only" id="weatherBuilderPanel">
       <div class="panel-header">
         <strong>Moving Weather Event Builder (Uniform vs. Epicenter Falloff)</strong>
         <button type="button" id="toggleWeatherBuilderBtn">Hide Weather Builder</button>
@@ -691,31 +737,31 @@
       </label>
     </div>
 
-    <button type="submit">Evaluate Flight Risk</button>
-    <button type="button" id="briefingBtn" disabled>Generate Plain-English Briefing</button>
+    <button type="submit" id="assessSubmitBtn" class="flight-only">Evaluate Flight Risk</button>
+    <button type="button" id="briefingBtn" class="flight-only" disabled>Generate Plain-English Briefing</button>
   </form>
 
-  <h2>Assessment Summary</h2>
-  <div id="output" class="result-summary" role="status" aria-live="polite">
+  <h2 class="flight-only">Assessment Summary</h2>
+  <div id="output" class="result-summary flight-only" role="status" aria-live="polite">
     Submit the form to run an assessment.
   </div>
-  <h3>Preflight FRAT (Auto-Filled)</h3>
-  <div id="fratCard" class="frat-grid">
+  <h3 class="flight-only">Preflight FRAT (Auto-Filled)</h3>
+  <div id="fratCard" class="frat-grid flight-only">
     <div class="frat-card">Run an assessment to auto-fill PAVE factors.</div>
   </div>
-  <h3>5-Bucket Maneuver Classification</h3>
-  <div id="maneuverCard" class="frat-grid">
+  <h3 class="flight-only">5-Bucket Maneuver Classification</h3>
+  <div id="maneuverCard" class="frat-grid flight-only">
     <div class="maneuver-card">Run an assessment to classify maneuvers.</div>
   </div>
-  <div class="disclaimer-bar">
+  <div class="disclaimer-bar flight-only">
     <strong>Scope &amp; Pilot Authority:</strong> Runway length/surface, NOTAMs,
     ATC clearances, lighting, and charging/vertiport availability are not modeled.
   </div>
-  <h3>Florida Airport Weather &amp; Forecast</h3>
-  <pre id="weatherProductSummary" class="result-summary">Airport weather and forecast frames appear after a live assessment.</pre>
+  <h3 class="flight-only">Florida Airport Weather &amp; Forecast</h3>
+  <pre id="weatherProductSummary" class="result-summary flight-only">Airport weather and forecast frames appear after a live assessment.</pre>
 
-  <h2>Plain-English Briefing</h2>
-  <div id="briefingOutput" class="briefing-output">
+  <h2 class="flight-only">Plain-English Briefing</h2>
+  <div id="briefingOutput" class="briefing-output flight-only">
     Run an assessment first, then click "Generate Plain-English Briefing".
   </div>
 
@@ -866,6 +912,8 @@
     const weatherProductSummary = document.getElementById("weatherProductSummary");
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
+    const weatherModeBtn = document.getElementById("weatherModeBtn");
+    const flightModeBtn = document.getElementById("flightModeBtn");
     const showAirportsToggle = document.getElementById("showAirportsToggle");
     const showWeatherToggle = document.getElementById("showWeatherToggle");
     const showCloudToggle = document.getElementById("showCloudToggle");
@@ -1067,6 +1115,218 @@
     syncCustomAircraftForm();
 
     let lastAssessment = null;
+    let currentWorkspaceMode = "weather";
+    let statewideTimeline = [];
+    let statewideWeatherLoading = false;
+    function setWorkspaceMode(mode) {
+      currentWorkspaceMode = mode === "flight" ? "flight" : "weather";
+      weatherModeBtn.classList.toggle(
+        "active-mode",
+        currentWorkspaceMode === "weather"
+      );
+      flightModeBtn.classList.toggle(
+        "active-mode",
+        currentWorkspaceMode === "flight"
+      );
+
+      document.querySelectorAll(".flight-only").forEach((element) => {
+        element.classList.toggle(
+          "hidden",
+          currentWorkspaceMode === "weather"
+        );
+      });
+      for (const id of [
+        "spaceCoastDemoBtn",
+        "overlapDemoBtn",
+        "threeCellDemoBtn",
+      ]) {
+        const button = document.getElementById(id);
+        if (button) {
+          button.classList.toggle(
+            "hidden",
+            currentWorkspaceMode === "weather"
+          );
+        }
+      }
+
+      if (currentWorkspaceMode === "weather") {
+        stopPlayback();
+        timeSlider.min = 0;
+        timeSlider.max = 60;
+        timeSlider.step = 1;
+        timeSlider.disabled = false;
+        playSimBtn.disabled = false;
+        resetFlightBtn.disabled = false;
+        if (typeof aircraftMarker !== "undefined") {
+          if (map.hasLayer(aircraftMarker)) map.removeLayer(aircraftMarker);
+        }
+        if (typeof originMarker !== "undefined") {
+          setEndpointMarkersVisible(false);
+        }
+        loadStatewideWeather();
+      } else {
+        if (typeof aircraftMarker !== "undefined") {
+          if (!map.hasLayer(aircraftMarker)) aircraftMarker.addTo(map);
+        }
+        if (typeof originMarker !== "undefined") {
+          setEndpointMarkersVisible(true);
+        }
+        if (lastAssessment?.simulation?.total_flight_minutes !== undefined) {
+          timeSlider.max =
+            Number(lastAssessment.simulation.total_flight_minutes) || 60;
+          timeSlider.disabled = false;
+          playSimBtn.disabled = false;
+        }
+        renderPreflightAndManeuverCards();
+        renderCorridorAndCloudLayers();
+      }
+    }
+
+    async function loadStatewideWeather() {
+      if (statewideWeatherLoading) return;
+      statewideWeatherLoading = true;
+      try {
+        const mode =
+          stormSelect?.value === "calm"
+            ? "calm"
+            : "live";
+        const aircraftPreset =
+          aircraftPresetSelect?.value &&
+          aircraftPresetSelect.value !== "custom"
+            ? aircraftPresetSelect.value
+            : "regional_ctol";
+        const response = await fetch(
+          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(aircraftPreset)}`
+        );
+        if (!response.ok) {
+          throw new Error(`Statewide weather request failed (HTTP ${response.status}).`);
+        }
+        const payload = await response.json();
+        statewideTimeline = Array.isArray(payload.timeline)
+          ? payload.timeline
+          : [];
+        renderStatewideMinute(currentSimMinute);
+      } catch (error) {
+        stepSummary.textContent =
+          `Statewide forecast unavailable: ${error.message}`;
+      } finally {
+        statewideWeatherLoading = false;
+      }
+    }
+
+    function renderStatewideMinute(minute) {
+      const frame =
+        statewideTimeline.find(
+          (candidate) => candidate.time_minute === minute
+        ) ||
+        statewideTimeline[0] ||
+        null;
+      if (!frame) {
+        timeReadout.textContent = `T+${minute}m`;
+        return;
+      }
+
+      weatherOverlayGroup.clearLayers();
+      cloudLayerGroup.clearLayers();
+      corridorOverlayGroup.clearLayers();
+      inferredHazardGroup.clearLayers();
+
+      if (showWeatherToggle.checked) {
+        for (const region of frame.regional || []) {
+          const color =
+            region.status === "RED"
+              ? "#dc2626"
+              : region.status === "YELLOW"
+                ? "#d97706"
+                : "#16a34a";
+          L.circle([region.lat, region.lon], {
+            pane: "cloudPane",
+            radius: Math.max(28, Number(region.radiusNm) || 38) * 1852,
+            color,
+            weight: 1,
+            fillColor: color,
+            fillOpacity:
+              region.status === "RED"
+                ? 0.20
+                : region.status === "YELLOW"
+                  ? 0.16
+                  : 0.10,
+            interactive: true,
+          })
+            .addTo(weatherOverlayGroup)
+            .bindTooltip(
+              `${region.icao} · ${region.status} · ${region.flightCategory} · ${region.coverage}${region.ceilingFt !== null ? ` ${region.ceilingFt} ft` : ""}`,
+              { sticky: true }
+            );
+        }
+      }
+
+      if (showCloudToggle.checked) {
+        for (const sheet of frame.cloudSheets || []) {
+          L.circle([sheet.lat, sheet.lon], {
+            pane: "cloudPane",
+            radius: Math.max(30, Number(sheet.radiusNm) || 38) * 1852,
+            color:
+              sheet.coverage === "OVC"
+                ? "#475569"
+                : sheet.coverage === "BKN"
+                  ? "#64748b"
+                  : "#60a5fa",
+            weight: 1,
+            fillColor:
+              sheet.coverage === "OVC"
+                ? "#94a3b8"
+                : sheet.coverage === "BKN"
+                  ? "#bfdbfe"
+                  : "#dbeafe",
+            fillOpacity:
+              sheet.coverage === "OVC"
+                ? 0.30
+                : sheet.coverage === "BKN"
+                  ? 0.24
+                  : 0.16,
+            interactive: false,
+          })
+            .addTo(cloudLayerGroup)
+            .bindTooltip(
+              `${sheet.icao} · ${sheet.coverage}${sheet.ceilingFt !== null ? ` · Ceiling ${sheet.ceilingFt} ft` : ""}`
+            );
+        }
+      }
+
+      if (showCorridorToggle.checked) {
+        L.polyline(
+          [
+            [originPoint.lat, originPoint.lon],
+            [destPoint.lat, destPoint.lon],
+          ],
+          {
+            pane: "corridorPane",
+            color:
+              frame.corridor.status === "RED"
+                ? "#dc2626"
+                : frame.corridor.status === "YELLOW"
+                  ? "#d97706"
+                  : "#16a34a",
+            weight: 12,
+            opacity: 0.30,
+            interactive: false,
+          }
+        ).addTo(corridorOverlayGroup);
+      }
+
+      timeReadout.textContent = `T+${minute}m / 60m`;
+      stepSummary.innerHTML =
+        `<strong>Florida Weather · T+${minute}m</strong> · Corridor: ` +
+        `<strong>${frame.corridor.status}</strong> · ` +
+        `${frame.corridor.flightCategory} · ${frame.corridor.coverage}` +
+        `${frame.corridor.ceilingFt !== null ? ` · Ceiling ${frame.corridor.ceilingFt} ft` : ""}` +
+        `${frame.corridor.visibilitySm !== null ? ` · Visibility ${frame.corridor.visibilitySm} SM` : ""}` +
+        `${frame.corridor.projectedBatteryPct !== null ? ` · Projected route battery ${frame.corridor.projectedBatteryPct}%` : ""}`;
+    }
+    weatherModeBtn.addEventListener("click", () => setWorkspaceMode("weather"));
+    flightModeBtn.addEventListener("click", () => setWorkspaceMode("flight"));
+
     let liveMetarsByStation = null;
     let liveMetarsFetchedAt = 0;
     let pickMode = null;
@@ -2634,6 +2894,13 @@
     }
 
     resetFlightBtn.addEventListener("click", () => {
+      if (currentWorkspaceMode === "weather") {
+        stopPlayback();
+        currentSimMinute = 0;
+        timeSlider.value = 0;
+        renderStatewideMinute(0);
+        return;
+      }
       if (!lastAssessment?.simulation?.timeline?.length) return;
       resetBranchedFlightState();
       currentSimMinute = 0;
@@ -2642,6 +2909,22 @@
     });
 
     function scheduleNextPlayStep() {
+      if (currentWorkspaceMode === "weather") {
+        if (!isPlaying) return;
+        const maxMin = 60;
+        if (currentSimMinute >= maxMin) {
+          stopPlayback();
+          return;
+        }
+        playTimerId = setTimeout(() => {
+          if (!isPlaying) return;
+          currentSimMinute = Math.min(maxMin, currentSimMinute + 1);
+          timeSlider.value = currentSimMinute;
+          renderStatewideMinute(currentSimMinute);
+          if (isPlaying) scheduleNextPlayStep();
+        }, 500);
+        return;
+      }
       if (
         !isPlaying ||
         (pendingPrompt && pauseOnDecisionCheck.checked) ||
@@ -2678,6 +2961,21 @@
     }
 
     playSimBtn.addEventListener("click", () => {
+      if (currentWorkspaceMode === "weather") {
+        if (isPlaying) {
+          stopPlayback();
+        } else {
+          if (currentSimMinute >= 60) {
+            currentSimMinute = 0;
+            timeSlider.value = 0;
+            renderStatewideMinute(0);
+          }
+          isPlaying = true;
+          playSimBtn.textContent = "Pause";
+          scheduleNextPlayStep();
+        }
+        return;
+      }
       if (!Array.isArray(lastAssessment?.simulation?.timeline)) return;
       if (isPlaying) {
         stopPlayback();
@@ -4325,6 +4623,12 @@
       stopPlayback();
       playbackMinuteHistory = [];
       const nextMin = Number(timeSlider.value);
+      if (currentWorkspaceMode === "weather") {
+        currentSimMinute = Math.min(60, Math.max(0, nextMin));
+        timeSlider.value = currentSimMinute;
+        renderStatewideMinute(currentSimMinute);
+        return;
+      }
       if (nextMin < currentSimMinute) {
         pruneDecisionsAfterMinute(nextMin);
       }
@@ -4334,6 +4638,12 @@
 
     stepBackBtn.addEventListener("click", () => {
       stopPlayback();
+      if (currentWorkspaceMode === "weather") {
+        currentSimMinute = Math.max(0, currentSimMinute - 1);
+        timeSlider.value = currentSimMinute;
+        renderStatewideMinute(currentSimMinute);
+        return;
+      }
       const step = getSimulationStepMinutes();
       const previousMinute = playbackMinuteHistory.pop();
       currentSimMinute =
@@ -4347,6 +4657,12 @@
 
     stepFwdBtn.addEventListener("click", () => {
       stopPlayback();
+      if (currentWorkspaceMode === "weather") {
+        currentSimMinute = Math.min(60, currentSimMinute + 1);
+        timeSlider.value = currentSimMinute;
+        renderStatewideMinute(currentSimMinute);
+        return;
+      }
       const step = getSimulationStepMinutes();
       const previousMinute = currentSimMinute;
       currentSimMinute = Math.min(
@@ -4364,6 +4680,7 @@
     renderEventList();
     renderWeatherOverlays();
     refreshLiveZonesVisuals(stationSelect.value);
+    setWorkspaceMode("weather");
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();

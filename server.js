@@ -16,6 +16,7 @@ import {
 } from "./engine/cloudAndHazardLayers.js";
 import { buildPreflightFRAT } from "./fratAutoFill.js";
 import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
+import { generateStatewideTimeline } from "./engine/statewideTimeline.js";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
@@ -164,6 +165,56 @@ app.get("/api/live-zones", async (req, res) => {
 
 app.get("/api/airports", (req, res) => {
   res.json({ airports: Object.values(FLORIDA_AIRPORTS) });
+});
+
+app.get("/api/weather-state", async (req, res) => {
+  try {
+    const mode = String(req.query.mode || "live");
+    const aircraftPreset =
+      String(req.query.aircraft_preset || "regional_ctol");
+    const aircraft =
+      resolveAircraft(
+        aircraftPreset,
+        null
+      );
+    const snapshot =
+      mode === "calm"
+        ? null
+        : await getWeatherSnapshot();
+    const metars = snapshot?.metar?.data || [];
+    const tafs = snapshot?.taf?.data || [];
+    const pireps = snapshot?.pirep?.data || [];
+    const gairmets = snapshot?.gairmet?.data || [];
+    const sigmets = snapshot?.airsigmet?.data || [];
+    const inferredHazardZones = inferLiveHazardZones({
+      metars,
+      tafs,
+      pireps,
+      gairmets,
+      sigmets,
+    });
+    const timeline = generateStatewideTimeline({
+      metars,
+      tafs,
+      pireps,
+      inferredZones: inferredHazardZones,
+      aircraft,
+      origin: { lat: 27.9889, lon: -82.0186 },
+      destination: { lat: 28.4312, lon: -81.3081 },
+    });
+    res.json({
+      minutes: 61,
+      resolution: "1-minute",
+      window: "t+0 through t+60",
+      aircraft,
+      source: snapshot?.metar?.source || "canned-calm",
+      fetchedAt: snapshot?.fetchedAt || null,
+      inferredHazardZones,
+      timeline,
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
 });
 
 app.get("/api/weather-products", async (req, res) => {

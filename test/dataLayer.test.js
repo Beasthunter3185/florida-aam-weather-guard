@@ -9,6 +9,7 @@ import {
   inferLiveHazardZones,
   normalizeHazardFeature,
 } from "../engine/cloudAndHazardLayers.js";
+import { generateStatewideTimeline } from "../engine/statewideTimeline.js";
 import {
   assessDataFreshness,
   assessObservationCoverage,
@@ -76,6 +77,48 @@ test("off-field METAR coverage reports spatial distance and uncertainty", () => 
   assert.ok(coverage.distanceNm > 0);
   assert.ok(coverage.distanceNm < 20);
   assert.notEqual(coverage.spatialUncertainty, "low");
+});
+
+test("statewide timeline returns 61 one-minute frames with regional and corridor structures", () => {
+  const now = Date.now();
+  const timeline = generateStatewideTimeline({
+    metars: [
+      {
+        stationId: "KLAL",
+        weather: {
+          wspd: 7,
+          wgst: 8,
+          visib: 10,
+          ceiling_ft: 10000,
+        },
+      },
+    ],
+    tafs: [
+      {
+        stationId: "KLAL",
+        tafPeriods: [
+          {
+            fromTime: now,
+            toTime: now + 3600000,
+            windKt: 7,
+            gustKt: 8,
+            visibilitySm: 10,
+            ceilingFt: 10000,
+          },
+        ],
+      },
+    ],
+    aircraft: AIRCRAFT_PRESETS.evtol_joby,
+  });
+
+  assert.equal(timeline.length, 61);
+  assert.equal(timeline[0].time_minute, 0);
+  assert.equal(timeline[60].time_minute, 60);
+  assert.ok(timeline[0].regional.length >= 29);
+  assert.equal(timeline[60].regional.length, timeline[0].regional.length);
+  assert.ok(timeline[30].corridor);
+  assert.ok(["GREEN", "YELLOW", "RED"].includes(timeline[30].corridor.status));
+  assert.ok(Array.isArray(timeline[30].cloudSheets));
 });
 
 test("regional proxy is tagged with station and distance", () => {
