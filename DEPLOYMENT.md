@@ -59,3 +59,15 @@ on the server and is not included in the page or API response. With
 `--allow-unauthenticated`, anyone can call that endpoint and consume Gemini
 quota. For a public service, add appropriate authentication or request
 rate-limiting and quota monitoring before production use.
+
+## AviationWeather.gov data cache
+
+Weather products are fetched by the Node server with a descriptive `User-Agent`
+and paced requests. Last-known-good snapshots are written under `data/cache/`
+(ignored by Git); set `AVIATIONWEATHER_CACHE_DIR` to use another writable
+directory. The Cloud Run filesystem is ephemeral, so these snapshots survive
+only while that instance remains available unless a persistent volume or
+external cache is configured. `data/weatherFallback.json` is an intentionally
+empty offline fallback: missing live weather is reported as unavailable and
+requires a safe hold; it is never presented as clear conditions. Canned
+simulation scenarios remain usable offline.

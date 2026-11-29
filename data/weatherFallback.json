@@ -1,0 +1,8 @@
+{
+  "_notice": "Intentionally empty offline fallback. It contains no observations and must not be interpreted as clear weather.",
+  "metar": { "data": [], "source": "cache-fallback", "fetchedAt": "2025-01-01T00:00:00.000Z" },
+  "taf": { "data": [], "source": "cache-fallback", "fetchedAt": "2025-01-01T00:00:00.000Z" },
+  "pirep": { "data": [], "source": "cache-fallback", "fetchedAt": "2025-01-01T00:00:00.000Z" },
+  "gairmet": { "data": [], "source": "cache-fallback", "fetchedAt": "2025-01-01T00:00:00.000Z" },
+  "airsigmet": { "data": [], "source": "cache-fallback", "fetchedAt": "2025-01-01T00:00:00.000Z" }
+}

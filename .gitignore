@@ -224,6 +224,7 @@ __marimo__/
 
 # Node.js
 node_modules/
+data/cache/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

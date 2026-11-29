@@ -1,3 +1,9 @@
+import { FLORIDA_AIRPORTS } from "./data/floridaAirports.js";
+import {
+  assessDataFreshness,
+  assessObservationCoverage,
+} from "./services/dataFreshness.js";
+
 export const DEFAULT_SIM_STEP_MINUTES = 1;
 export const DEFAULT_ACTION_THRESHOLD = 50;
 const PREEMPTIVE_SKIRT_TRIGGER_INDEX = 45;
@@ -663,7 +669,7 @@ export function sampleEventWeatherAtPoint(eventSnap, point) {
   };
 }
 
-function parseMetarObservation(obs, fallbackStation) {
+export function parseMetarObservation(obs, fallbackStation) {
   const cleanStation = String(obs?.icaoId || fallbackStation || "KLAL")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
@@ -675,7 +681,11 @@ function parseMetarObservation(obs, fallbackStation) {
       typeof c.base === "number" &&
       c.base >= 0
   );
-  const ceilingFt = ceilingLayer ? ceilingLayer.base : 10000;
+  const ceilingFt = ceilingLayer
+    ? ceilingLayer.base
+    : Array.isArray(obs?.clouds)
+      ? 10000
+      : null;
 
   let ageMinutes = 5;
   let observedIso = null;
@@ -688,34 +698,215 @@ function parseMetarObservation(obs, fallbackStation) {
       ageMinutes = Math.max(0, Math.round((Date.now() - parsedMs) / 60000));
       observedIso = new Date(parsedMs).toISOString();
     }
+
   }
 
-  const rawVis =
-    typeof obs?.visib === "string"
-      ? parseFloat(obs.visib)
-      : Number(obs?.visib ?? 10);
+  const rawVis = parseVisibilitySm(obs?.visib);
 
   const parsedWdir =
-    typeof obs?.wdir === "number" && Number.isFinite(obs.wdir) ? obs.wdir : 0;
+    typeof obs?.wdir === "number" && Number.isFinite(obs.wdir) ? obs.wdir : null;
 
   return {
     station: cleanStation,
+    stationId: cleanStation,
     label: `Live METAR (${cleanStation}) — ${obs?.rawOb || "Current Observation"}`,
     rawOb: obs?.rawOb || "",
     observedIso,
+    observedAt: observedIso,
     dataAgeMinutes: ageMinutes,
+    ageMinutes,
     weather: {
-      wspd: safeNum(obs?.wspd, 0),
+      wspd: obs?.wspd === null || obs?.wspd === undefined ? null : safeNum(obs.wspd, null),
       wgst:
         obs?.wgst != null
-          ? safeNum(obs.wgst, safeNum(obs?.wspd, 0))
-          : safeNum(obs?.wspd, 0),
+          ? safeNum(obs.wgst, safeNum(obs?.wspd, null))
+          : obs?.wspd === null || obs?.wspd === undefined
+            ? null
+            : safeNum(obs.wspd, null),
       wdir: parsedWdir,
-      visib: Number.isFinite(rawVis) ? rawVis : 10.0,
+      visib: rawVis,
       ceiling_ft: ceilingFt,
       wxString: String(obs?.wxString || ""),
     },
   };
+}
+
+function parseVisibilitySm(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const normalized = value.trim().replace(/SM$/i, "").replace(/^P/i, "");
+  const lessThan = normalized.startsWith("M");
+  const text = lessThan ? normalized.slice(1) : normalized;
+  const mixed = text.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+  const fraction = text.match(/^(\d+)\/(\d+)$/);
+  let visibility = null;
+  if (mixed && Number(mixed[3]) > 0) {
+    visibility = Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
+  } else if (fraction && Number(fraction[2]) > 0) {
+    visibility = Number(fraction[1]) / Number(fraction[2]);
+  } else {
+    visibility = Number.parseFloat(text);
+  }
+  if (!Number.isFinite(visibility)) return null;
+  return lessThan ? visibility / 2 : visibility;
+}
+
+function forecastTimestamp(value) {
+  if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
+  if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value)) {
+    const numeric = Number(value);
+    return numeric < 1e12 ? numeric * 1000 : numeric;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function evaluateCandidateAirports({
+  aircraft,
+  position,
+  flightHeadingDeg = 0,
+  metarsByStation = {},
+  tafs = [],
+  now = Date.now(),
+}) {
+  return Object.values(FLORIDA_AIRPORTS)
+    .map((airport) => {
+      const observation = metarsByStation[airport.metar_station_id] || null;
+      const weather = observation?.weather || null;
+      const distanceNm =
+        position && Number.isFinite(position.lat) && Number.isFinite(position.lon)
+          ? distanceNmBetween(position, airport)
+          : null;
+      const flightMinutes =
+        distanceNm === null || !aircraft?.cruise_speed_kt
+          ? null
+          : Math.ceil((distanceNm / aircraft.cruise_speed_kt) * 60);
+      const arrivalTime = now + (flightMinutes || 0) * 60000;
+      const taf = tafs.find(
+        (record) =>
+          record.stationId === airport.metar_station_id &&
+          (record.tafPeriods || []).some((period) => {
+            const from = forecastTimestamp(period.fromTime);
+            const to = forecastTimestamp(period.toTime);
+            return from !== null && to !== null && arrivalTime >= from && arrivalTime < to;
+          })
+      );
+      const forecast = taf?.tafPeriods?.find((period) => {
+        const from = forecastTimestamp(period.fromTime);
+        const to = forecastTimestamp(period.toTime);
+        return from !== null && to !== null && arrivalTime >= from && arrivalTime < to;
+      });
+      const forecastFreshness = assessDataFreshness(
+        "taf",
+        taf?.issuedAt || taf?.fetchedAt,
+        now
+      );
+      const windKt = forecast?.windKt ?? weather?.wspd ?? null;
+      const gustKt = forecast?.gustKt ?? weather?.wgst ?? windKt;
+      const windDirection = forecast?.windDirectionDeg ?? weather?.wdir ?? null;
+      const airportHeadingDeg = position
+        ? bearingDegBetween(position, airport)
+        : flightHeadingDeg;
+      const angle =
+        windDirection === null
+          ? null
+          : ((windDirection - airportHeadingDeg) * Math.PI) / 180;
+      const crosswindKt =
+        windKt === null || angle === null ? null : Math.abs(windKt * Math.sin(angle));
+      const headwindKt =
+        windKt === null || angle === null ? 0 : windKt * Math.cos(angle);
+      const ceilingFt = forecast?.ceilingFt ?? weather?.ceiling_ft ?? null;
+      const visibilitySm = forecast?.visibilitySm ?? weather?.visib ?? null;
+      const observationTime = observation?.observedIso || observation?.observedAt || null;
+      const freshness = assessDataFreshness("metar", observationTime, now);
+      const observationAirport = FLORIDA_AIRPORTS[airport.metar_station_id];
+      const coverage = assessObservationCoverage(
+        airport,
+        observation
+          ? {
+              lat: observation.lat ?? observationAirport?.lat,
+              lon: observation.lon ?? observationAirport?.lon,
+            }
+          : null
+      );
+      const groundSpeedKt = Math.max(15, aircraft.cruise_speed_kt - headwindKt);
+      const equivalentDistanceNm =
+        distanceNm === null ? null : (distanceNm * aircraft.cruise_speed_kt) / groundSpeedKt;
+      const arrivalBatteryPct =
+        equivalentDistanceNm === null || !aircraft?.battery_range_nm
+          ? null
+          : Number(
+              Math.max(0, (1 - equivalentDistanceNm / aircraft.battery_range_nm) * 100).toFixed(1)
+            );
+      const checks = {
+        observation: Boolean(observation),
+        observation_fresh: !freshness.needsSafeHold,
+        crosswind: crosswindKt !== null && crosswindKt <= aircraft.max_crosswind_kt,
+        gust: gustKt !== null && gustKt <= aircraft.max_gust_kt,
+        visibility: visibilitySm !== null && visibilitySm >= 3,
+        ceiling: ceilingFt !== null && ceilingFt >= (aircraft.ifr_certified ? 500 : 1000),
+        battery_reserve:
+          arrivalBatteryPct !== null && arrivalBatteryPct >= aircraft.min_reserve_pct,
+      };
+      const missingSafetyData =
+        !checks.observation ||
+        windKt === null ||
+        gustKt === null ||
+        crosswindKt === null ||
+        visibilitySm === null ||
+        ceilingFt === null ||
+        !forecast ||
+        forecastFreshness.needsSafeHold ||
+        coverage.spatialUncertainty === "high" ||
+        coverage.spatialUncertainty === "unknown" ||
+        freshness.needsSafeHold;
+      const futureValues = [forecast?.gustKt, forecast?.visibilitySm, forecast?.ceilingFt];
+      const currentValues = [weather?.wgst, weather?.visib, weather?.ceiling_ft];
+      const trendScores = futureValues.map((future, index) => {
+        const current = currentValues[index];
+        if (!Number.isFinite(future) || !Number.isFinite(current)) return 0;
+        const improves = index === 0 ? future < current : future > current;
+        const worsens = index === 0 ? future > current : future < current;
+        return improves ? 1 : worsens ? -1 : 0;
+      });
+      const trendScore = trendScores.reduce((total, score) => total + score, 0);
+      const weatherTrend = !forecast
+        ? "current_observation_only"
+        : trendScore > 0
+          ? "improving"
+          : trendScore < 0
+            ? "worsening"
+            : "steady_or_mixed";
+      const failedChecks = Object.entries(checks)
+        .filter(([, passed]) => !passed)
+        .map(([name]) => name);
+      return {
+        ...airport,
+        distance_nm: distanceNm === null ? null : Number(distanceNm.toFixed(1)),
+        estimated_flight_minutes: flightMinutes,
+        approach_heading_deg: Number(airportHeadingDeg.toFixed(1)),
+        observation_station: observation?.station || airport.metar_station_id,
+        observation_source: observation?.source || null,
+        observation_age_minutes: observation?.dataAgeMinutes ?? null,
+        observation_distance_nm: coverage.distanceNm,
+        spatial_uncertainty: coverage.spatialUncertainty,
+        freshness_state: freshness.freshnessState,
+        forecast_freshness_state: forecastFreshness.freshnessState,
+        forecast_applied: Boolean(forecast),
+        weather_trend: weatherTrend,
+        wind_kt: windKt,
+        gust_kt: gustKt,
+        crosswind_kt: crosswindKt === null ? null : Number(crosswindKt.toFixed(1)),
+        headwind_kt: Number(headwindKt.toFixed(1)),
+        visibility_sm: visibilitySm,
+        ceiling_ft: ceilingFt,
+        projected_arrival_battery_pct: arrivalBatteryPct,
+        needsSafeHold: missingSafetyData,
+        viable: !missingSafetyData && failedChecks.length === 0,
+        failed_checks: failedChecks,
+      };
+    })
+    .sort((a, b) => (a.distance_nm ?? Infinity) - (b.distance_nm ?? Infinity));
 }
 
 export async function fetchLiveMetar(station = "KLAL") {
@@ -1440,7 +1631,7 @@ function buildPilotOptions({
     : proactiveHazard?.position
     ? proactiveHazard.position
     : activeZone
-    ? FLORIDA_STATIONS[activeZone.code]
+    ? FLORIDA_STATIONS[activeZone.code] || FLORIDA_AIRPORTS[activeZone.code]
     : null;
   const skirtHeadingDeg =
     proactiveHazard && destination
@@ -2376,7 +2567,15 @@ export function computeSegmentRisk({
   if (
     dataAgeMinutes > 60 ||
     weather?.wspd === undefined ||
-    weather?.wspd === null
+    weather?.wspd === null ||
+    weather?.wgst === undefined ||
+    weather?.wgst === null ||
+    weather?.wdir === undefined ||
+    weather?.wdir === null ||
+    weather?.visib === undefined ||
+    weather?.visib === null ||
+    weather?.ceiling_ft === undefined ||
+    weather?.ceiling_ft === null
   ) {
     const status = "HOLD (SAFE DEFAULT)";
     const action =
@@ -2601,15 +2800,19 @@ function findNearestLiveZone(aircraftPos, liveMetarsByStation) {
   if (!aircraftPos || !liveMetarsByStation) return null;
   let best = null;
 
-  for (const [code, st] of Object.entries(FLORIDA_STATIONS)) {
+  const reportingAirports = Object.values(FLORIDA_AIRPORTS).filter(
+    (airport) => airport.has_metar_sensor
+  );
+  for (const airport of reportingAirports) {
+    const code = airport.metar_station_id;
     const metar = liveMetarsByStation[code];
     if (!metar) continue;
-    const distNm = distanceNmBetween(aircraftPos, st);
-    const radiusNm = st.zoneRadiusNm || 22;
+    const distNm = distanceNmBetween(aircraftPos, airport);
+    const radiusNm = FLORIDA_STATIONS[code]?.zoneRadiusNm || 12;
     if (!best || distNm < best.distNm) {
       best = {
         code,
-        name: st.name,
+        name: airport.name,
         zoneRadiusNm: radiusNm,
         distNm: Number(distNm.toFixed(1)),
         insideZone: distNm <= radiusNm,
@@ -2673,11 +2876,12 @@ export function simulateFlightTimeline({
       ? findNearestLiveZone(aircraftPos, liveMetarsByStation)
       : null;
 
-    let activeWeather = baselineWeather ? { ...baselineWeather } : null;
-    let stepAgeMinutes = dataAgeMinutes;
-    let weatherSource = baselineWeather ? "baseline" : "none";
+    let activeWeather =
+      liveMetarsByStation || !baselineWeather ? null : { ...baselineWeather };
+    let stepAgeMinutes = liveMetarsByStation ? 999 : dataAgeMinutes;
+    let weatherSource = activeWeather ? "baseline" : "none";
 
-    if (nearestZone?.metar) {
+    if (nearestZone?.metar && nearestZone.insideZone) {
       activeWeather = { ...nearestZone.metar.weather };
       stepAgeMinutes = nearestZone.metar.dataAgeMinutes;
       weatherSource = `live-zone:${nearestZone.code}`;

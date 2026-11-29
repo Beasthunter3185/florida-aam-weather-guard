@@ -623,6 +623,8 @@
   <div id="output" class="result-summary" role="status" aria-live="polite">
     Submit the form to run an assessment.
   </div>
+  <h3>Florida Airport Weather &amp; Forecast</h3>
+  <pre id="weatherProductSummary" class="result-summary">Airport weather and forecast frames appear after a live assessment.</pre>
 
   <h2>Plain-English Briefing</h2>
   <pre id="briefingOutput">Run an assessment first, then click "Generate Plain-English Briefing".</pre>
@@ -687,6 +689,55 @@
     const stationSelect = document.getElementById("station");
     const originSelect = document.getElementById("origin_preset");
     const destSelect = document.getElementById("destination_preset");
+    const airportCatalogByCode = {};
+    async function loadFloridaAirportCatalog() {
+      const response = await fetch("/api/airports");
+      if (!response.ok) {
+        throw new Error(`Airport catalog request failed (HTTP ${response.status}).`);
+      }
+      const payload = await response.json();
+      for (const airport of payload.airports || []) {
+        airportCatalogByCode[airport.icao] = airport;
+        WAYPOINT_PRESETS[airport.icao] = {
+          name: `${airport.name} (${airport.icao})`,
+          lat: airport.lat,
+          lon: airport.lon,
+          metar_station_id: airport.metar_station_id,
+        };
+        const label = `${airport.name} (${airport.icao})${
+          airport.has_metar_sensor
+            ? ""
+            : ` · METAR ref ${airport.metar_station_id} (nearest station)`
+        }`;
+        for (const select of [originSelect, destSelect]) {
+          let option = Array.from(select.options).find(
+            (candidate) => candidate.value === airport.icao
+          );
+          if (!option) {
+            option = document.createElement("option");
+            option.value = airport.icao;
+            const customOption = Array.from(select.options).find(
+              (candidate) => candidate.value === "CUSTOM"
+            );
+            select.insertBefore(option, customOption || null);
+          }
+          option.textContent = label;
+        }
+        const stationOption = Array.from(stationSelect.options).find(
+          (candidate) => candidate.value === airport.metar_station_id
+        );
+        if (!stationOption) {
+          const option = document.createElement("option");
+          option.value = airport.metar_station_id;
+          option.textContent = `${airport.metar_station_id} (mapped Florida field)`;
+          stationSelect.appendChild(option);
+        }
+      }
+    }
+
+    loadFloridaAirportCatalog().catch((error) => {
+      console.error("Could not load the Florida airport catalog:", error);
+    });
     const pickOriginBtn = document.getElementById("pickOriginBtn");
     const pickDestBtn = document.getElementById("pickDestBtn");
     const toggleWeatherBuilderBtn = document.getElementById("toggleWeatherBuilderBtn");
@@ -719,6 +770,7 @@
     const decisionPromptPanel = document.getElementById("decisionPromptPanel");
     const stepSummary = document.getElementById("stepSummary");
     const output = document.getElementById("output");
+    const weatherProductSummary = document.getElementById("weatherProductSummary");
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
     const hoverHelpTooltip = document.createElement("div");
@@ -2710,7 +2762,15 @@
       const code = originSelect.value;
       if (WAYPOINT_PRESETS[code]) {
         originPoint = { ...WAYPOINT_PRESETS[code], code };
-        if (code === "KCOI") stationSelect.value = "KMLB";
+        const airport = airportCatalogByCode[code];
+        if (
+          airport &&
+          Array.from(stationSelect.options).some(
+            (option) => option.value === airport.metar_station_id
+          )
+        ) {
+          stationSelect.value = airport.metar_station_id;
+        }
         syncRouteVisualsAndMetrics();
       }
     });
@@ -3828,8 +3888,58 @@
         aircraftMarker.setTooltipContent(`Aircraft T+${minute}m`);
         timeReadout.textContent = `T+${minute}m`;
       }
+      renderWeatherProductSummary(minute);
       renderEventList();
       renderWeatherOverlays();
+    }
+
+    function renderWeatherProductSummary(minute = currentSimMinute) {
+      const products = lastAssessment?.weather_products;
+      if (!products) {
+        weatherProductSummary.textContent =
+          "Forecast frames and airport evaluations are available in live weather mode.";
+        return;
+      }
+      const frames = Array.isArray(products.forecast_frames)
+        ? products.forecast_frames
+        : [];
+      const frame = frames.reduce(
+        (closest, candidate) =>
+          Math.abs(candidate.time_minute - minute) <
+          Math.abs((closest?.time_minute ?? Infinity) - minute)
+            ? candidate
+            : closest,
+        null
+      );
+      const productSources = Object.entries(products.product_status || {})
+        .map(([product, state]) => `${product}: ${state.source}`)
+        .join(" · ");
+      const airports = Array.isArray(products.candidate_airports)
+        ? products.candidate_airports
+        : [];
+      const viable = airports.filter((airport) => airport.viable).slice(0, 5);
+      const airportText = viable.length
+        ? viable
+            .map(
+              (airport) =>
+                `${airport.icao} (${airport.distance_nm ?? "?"} NM, arrival battery ${airport.projected_arrival_battery_pct ?? "?"}%, METAR ${airport.observation_station} ${airport.observation_distance_nm ?? "?"} NM away/${airport.spatial_uncertainty} uncertainty)`
+            )
+            .join(", ")
+        : "No airport currently meets all modeled checks; missing/stale weather is not treated as safe.";
+      const frameText = frame
+        ? `T+${frame.time_minute}m ${frame.status}: wind ${frame.wind_kt ?? "?"} kt / gust ${frame.gust_kt ?? "?"} kt, visibility ${frame.visibility_sm ?? "?"} SM, ceiling ${frame.ceiling_ft ?? "?"} ft, projected battery ${frame.projected_battery_pct ?? "?"}%, freshness ${frame.freshness_state}.`
+        : "No forecast frame is available.";
+      const unmodeled = viable
+        .flatMap((airport) => airport.unmodeled_checks_required || [])
+        .filter((check, index, list) => list.indexOf(check) === index);
+      weatherProductSummary.textContent = [
+        `Products (${products.source || "unknown"}): ${productSources || "status unavailable"}.`,
+        frameText,
+        `Modeled viable airport candidates: ${airportText}`,
+        unmodeled.length
+          ? `Verify separately: ${unmodeled.join(", ")}.`
+          : "Small-field runway, NOTAM, lighting, and charging checks are not modeled.",
+      ].join("\n");
     }
 
     timeSlider.addEventListener("input", () => {
@@ -3949,6 +4059,7 @@
         ]
           .filter(Boolean)
           .join("\n");
+        renderWeatherProductSummary(0);
         briefingBtn.disabled = false;
         briefingOutput.textContent =
           "Click 'Generate Plain-English Briefing' to summarize this assessment.";
@@ -4014,6 +4125,15 @@
         ) ||
         null;
       const risk = currentEntry?.risk || assessment.risk || {};
+      const forecastFrames = assessment.weather_products?.forecast_frames || [];
+      const currentForecastFrame = forecastFrames.reduce(
+        (closest, frame) =>
+          Math.abs(frame.time_minute - currentSimMinute) <
+          Math.abs((closest?.time_minute ?? Infinity) - currentSimMinute)
+            ? frame
+            : closest,
+        null
+      );
       const metricFields = [
         "wind_kt",
         "gust_kt",
@@ -4092,6 +4212,33 @@
           optimal_decision: risk.optimal_decision,
           pilot_options: options,
         },
+        weather_products: assessment.weather_products
+          ? {
+              source: assessment.weather_products.source,
+              product_status: assessment.weather_products.product_status,
+              current_frame: currentForecastFrame,
+              candidate_airports:
+                assessment.weather_products.candidate_airports
+                  ?.filter((airport) => airport.viable || airport.needsSafeHold)
+                  .slice(0, 6)
+                  .map((airport) => ({
+                    icao: airport.icao,
+                    viable: airport.viable,
+                    distance_nm: airport.distance_nm,
+                    estimated_flight_minutes: airport.estimated_flight_minutes,
+                    projected_arrival_battery_pct:
+                      airport.projected_arrival_battery_pct,
+                    freshness_state: airport.freshness_state,
+                    observation_station: airport.observation_station,
+                    observation_distance_nm: airport.observation_distance_nm,
+                    spatial_uncertainty: airport.spatial_uncertainty,
+                    needsSafeHold: airport.needsSafeHold,
+                    failed_checks: airport.failed_checks,
+                    unmodeled_checks_required:
+                      airport.unmodeled_checks_required || [],
+                  })) || [],
+            }
+          : null,
       };
     }
 

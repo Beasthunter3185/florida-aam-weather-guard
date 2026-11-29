@@ -2,6 +2,10 @@ import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { FLORIDA_AIRPORTS, getAirport } from "./data/floridaAirports.js";
+import { assessDataFreshness, assessObservationCoverage } from "./services/dataFreshness.js";
+import { fetchWeatherSnapshot } from "./services/weatherIngestion.js";
+import { buildForecastFrames } from "./engine/cloudAndHazardLayers.js";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
@@ -12,9 +16,8 @@ import {
   resolveAircraft,
   estimateAircraftResilience,
   computeSegmentRisk,
+  evaluateCandidateAirports,
   simulateFlightTimeline,
-  fetchLiveMetar,
-  fetchLiveMetars,
 } from "./riskEngine.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,16 +31,79 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
 const METAR_CACHE_TTL_MS = 5 * 60 * 1000;
-let batchMetarCache = { fetchedAt: 0, data: null };
+let batchMetarCache = { fetchedAt: 0, data: null, snapshot: null };
+let weatherSnapshotRequest = null;
 
-async function getCachedFloridaMetars() {
+async function getWeatherSnapshot() {
   const now = Date.now();
-  if (batchMetarCache.data && now - batchMetarCache.fetchedAt < METAR_CACHE_TTL_MS) {
-    return batchMetarCache.data;
+  if (
+    batchMetarCache.snapshot &&
+    now - batchMetarCache.fetchedAt < METAR_CACHE_TTL_MS
+  ) {
+    return batchMetarCache.snapshot;
   }
-  const data = await fetchLiveMetars(Object.keys(FLORIDA_STATIONS));
-  batchMetarCache = { fetchedAt: now, data };
-  return data;
+  if (weatherSnapshotRequest) return weatherSnapshotRequest;
+  weatherSnapshotRequest = (async () => {
+    const snapshot = await fetchWeatherSnapshot();
+    const data = Object.fromEntries(
+      snapshot.metar.data.map((record) => [record.stationId || record.station, record])
+    );
+    batchMetarCache = { fetchedAt: Date.now(), data, snapshot };
+    return snapshot;
+  })();
+  try {
+    return await weatherSnapshotRequest;
+  } finally {
+    weatherSnapshotRequest = null;
+  }
+}
+
+function getAirportWeather(snapshot) {
+  const metars = Object.fromEntries(
+    (snapshot?.metar?.data || []).map((record) => [record.stationId || record.station, record])
+  );
+  return Object.values(FLORIDA_AIRPORTS).map((airport) => {
+    const observation = metars[airport.metar_station_id] || null;
+    const coverage = assessObservationCoverage(
+      airport,
+      observation
+        ? {
+            lat: observation.lat ?? getAirport(observation.stationId)?.lat,
+            lon: observation.lon ?? getAirport(observation.stationId)?.lon,
+          }
+        : null
+    );
+    const freshness = assessDataFreshness(
+      "metar",
+      observation?.observedAt || observation?.observedIso
+    );
+    const missingCriticalFields = observation
+      ? ["wspd", "wgst", "wdir", "visib", "ceiling_ft"].filter(
+          (field) => observation.weather?.[field] === null || observation.weather?.[field] === undefined
+        )
+      : ["observation"];
+    return {
+      ...airport,
+      observation: observation
+        ? {
+            stationId: observation.stationId,
+            observedAt: observation.observedAt,
+            ageMinutes: observation.ageMinutes,
+            freshnessState: freshness.freshnessState,
+            source: observation.source,
+            rawText: observation.rawOb,
+            weather: observation.weather,
+          }
+        : null,
+      coverage,
+      missingCriticalFields,
+      needsSafeHold:
+        !observation ||
+        freshness.needsSafeHold ||
+        missingCriticalFields.length > 0 ||
+        ["high", "unknown"].includes(coverage.spatialUncertainty),
+    };
+  });
 }
 
 function toFiniteNumber(value, fallback) {
@@ -64,11 +130,43 @@ app.get("/api/health", (req, res) => {
 
 app.get("/api/live-zones", async (req, res) => {
   try {
-    const metars = await getCachedFloridaMetars();
+    const snapshot = await getWeatherSnapshot();
+    const metars = Object.fromEntries(
+      snapshot.metar.data.map((record) => [record.stationId || record.station, record])
+    );
     res.json({
       cached_at: new Date(batchMetarCache.fetchedAt).toISOString(),
       zones: FLORIDA_STATIONS,
       metars,
+      airports: getAirportWeather(snapshot),
+      products: {
+        metar: { source: snapshot.metar.source, fetchedAt: snapshot.metar.fetchedAt, error: snapshot.metar.error || null },
+        taf: { source: snapshot.taf.source, fetchedAt: snapshot.taf.fetchedAt, error: snapshot.taf.error || null },
+        pirep: { source: snapshot.pirep.source, fetchedAt: snapshot.pirep.fetchedAt, error: snapshot.pirep.error || null },
+        gairmet: { source: snapshot.gairmet.source, fetchedAt: snapshot.gairmet.fetchedAt, error: snapshot.gairmet.error || null },
+        airsigmet: { source: snapshot.airsigmet.source, fetchedAt: snapshot.airsigmet.fetchedAt, error: snapshot.airsigmet.error || null },
+      },
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get("/api/airports", (req, res) => {
+  res.json({ airports: Object.values(FLORIDA_AIRPORTS) });
+});
+
+app.get("/api/weather-products", async (req, res) => {
+  try {
+    const snapshot = await getWeatherSnapshot();
+    res.json({
+      fetchedAt: snapshot.fetchedAt,
+      airports: getAirportWeather(snapshot),
+      metars: snapshot.metar,
+      tafs: snapshot.taf,
+      pireps: snapshot.pirep,
+      gairmets: snapshot.gairmet,
+      airsigmets: snapshot.airsigmet,
     });
   } catch (err) {
     res.status(502).json({ error: err.message });
@@ -111,12 +209,22 @@ app.post("/api/assess", async (req, res) => {
   let effectiveAgeMinutes = safeAgeMinutes;
   let liveMeta = null;
   let liveMetarsByStation = null;
+  let weatherSnapshot = null;
 
   if (usesLiveZones) {
     try {
-      liveMetarsByStation = await getCachedFloridaMetars();
-      const primary =
-        liveMetarsByStation[cleanStation] || (await fetchLiveMetar(cleanStation));
+      weatherSnapshot = await getWeatherSnapshot();
+      liveMetarsByStation = Object.fromEntries(
+        weatherSnapshot.metar.data.map((record) => [record.stationId || record.station, record])
+      );
+      const airport = getAirport(cleanStation);
+      const stationId = airport?.metar_station_id || cleanStation;
+      const primary = liveMetarsByStation[stationId];
+      if (!primary) {
+        throw new Error(
+          `No METAR is available for ${cleanStation} or its mapped station ${stationId}.`
+        );
+      }
       weather = primary.weather;
       stormLabel =
         storm_preset === "hybrid"
@@ -129,6 +237,10 @@ app.post("/api/assess", async (req, res) => {
         observedIso: primary.observedIso,
         fetchedAtIso: new Date(batchMetarCache.fetchedAt).toISOString(),
         station_count: Object.keys(liveMetarsByStation).length,
+        source: primary.source || weatherSnapshot.metar.source,
+        airport: airport || null,
+        mapped_station_id: stationId,
+        freshness: assessDataFreshness("metar", primary.observedAt || primary.observedIso),
       };
     } catch (err) {
       const simulation = simulateFlightTimeline({
@@ -165,6 +277,13 @@ app.post("/api/assess", async (req, res) => {
         live_error: err.message,
         risk,
         simulation,
+        weather_products: weatherSnapshot
+          ? {
+              source: weatherSnapshot.metar.source,
+              fetchedAt: weatherSnapshot.fetchedAt,
+              airports: getAirportWeather(weatherSnapshot),
+            }
+          : null,
       });
     }
   } else {
@@ -202,6 +321,27 @@ app.post("/api/assess", async (req, res) => {
         stepMinutes: safeStepMinutes,
       });
 
+  const airportEvaluations = usesLiveZones
+    ? evaluateCandidateAirports({
+        aircraft,
+        position: origin,
+        flightHeadingDeg: safeHeadingDeg,
+        metarsByStation: liveMetarsByStation || {},
+        tafs: weatherSnapshot?.taf?.data || [],
+      })
+    : [];
+  const forecastFrames = usesLiveZones
+    ? buildForecastFrames({
+        aircraft,
+        timeline: simulation.timeline,
+        tafs: weatherSnapshot?.taf?.data || [],
+        pireps: weatherSnapshot?.pirep?.data || [],
+        gairmets: weatherSnapshot?.gairmet?.data || [],
+        airsigmets: weatherSnapshot?.airsigmet?.data || [],
+        fetchedAt: weatherSnapshot?.fetchedAt,
+      })
+    : [];
+
   res.json({
     aircraft,
     is_simulated: !usesLiveZones || (Array.isArray(weather_events) && weather_events.length > 0),
@@ -209,6 +349,25 @@ app.post("/api/assess", async (req, res) => {
     live_meta: liveMeta,
     risk,
     simulation,
+    weather_products: usesLiveZones
+      ? {
+          source: weatherSnapshot?.metar?.source || "unavailable",
+          fetchedAt: weatherSnapshot?.fetchedAt || null,
+          airports: getAirportWeather(weatherSnapshot),
+          forecast_frames: forecastFrames,
+          candidate_airports: airportEvaluations,
+          product_status: Object.fromEntries(
+            ["metar", "taf", "pirep", "gairmet", "airsigmet"].map((product) => [
+              product,
+              {
+                source: weatherSnapshot?.[product]?.source || "unavailable",
+                fetchedAt: weatherSnapshot?.[product]?.fetchedAt || null,
+                error: weatherSnapshot?.[product]?.error || null,
+              },
+            ])
+          ),
+        }
+      : null,
   });
 });
 
@@ -272,6 +431,7 @@ function compactBriefingAssessment(input) {
   const aircraft = input.aircraft || {};
   const optimal = risk.optimal_decision || {};
   const overallRisk = input.overall_risk || {};
+  const weatherProducts = input.weather_products || null;
 
   return {
     aircraft: {
@@ -347,6 +507,93 @@ function compactBriefingAssessment(input) {
           }))
         : [],
     },
+    weather_products: weatherProducts
+      ? {
+          source: briefingText(weatherProducts.source, 40),
+          product_status: Object.fromEntries(
+            Object.entries(weatherProducts.product_status || {}).map(
+              ([product, state]) => [
+                briefingText(product, 20),
+                {
+                  source: briefingText(state?.source, 40),
+                  fetchedAt: briefingText(state?.fetchedAt, 40),
+                  error: briefingText(state?.error, 120),
+                },
+              ]
+            )
+          ),
+          current_frame: weatherProducts.current_frame
+            ? {
+                time_minute: briefingNumber(weatherProducts.current_frame.time_minute),
+                valid_at: briefingText(weatherProducts.current_frame.valid_at, 40),
+                status: briefingText(weatherProducts.current_frame.status, 20),
+                weather_source: briefingText(weatherProducts.current_frame.weather_source, 60),
+                wind_kt: briefingNumber(weatherProducts.current_frame.wind_kt),
+                gust_kt: briefingNumber(weatherProducts.current_frame.gust_kt),
+                visibility_sm: briefingNumber(weatherProducts.current_frame.visibility_sm),
+                ceiling_ft: briefingNumber(weatherProducts.current_frame.ceiling_ft),
+                freshness_state: briefingText(
+                  weatherProducts.current_frame.freshness_state,
+                  20
+                ),
+                needsSafeHold: weatherProducts.current_frame.needsSafeHold === true,
+                nearby_pireps: Array.isArray(
+                  weatherProducts.current_frame.nearby_pireps
+                )
+                  ? weatherProducts.current_frame.nearby_pireps.slice(0, 5).map((report) => ({
+                      hazardType: briefingText(report?.hazardType, 40),
+                      altitudeFt: briefingNumber(report?.altitudeFt),
+                    }))
+                  : [],
+                active_hazards: Array.isArray(
+                  weatherProducts.current_frame.active_hazards
+                )
+                  ? weatherProducts.current_frame.active_hazards.slice(0, 5).map((hazard) => ({
+                      product: briefingText(hazard?.product, 20),
+                      hazardType: briefingText(hazard?.hazardType, 40),
+                      minAltFt: briefingNumber(hazard?.minAltFt),
+                      maxAltFt: briefingNumber(hazard?.maxAltFt),
+                      vertical_match: briefingText(hazard?.vertical_match, 80),
+                    }))
+                  : [],
+                pirep_absence_is_clear_air_evidence: false,
+              }
+            : null,
+          candidate_airports: Array.isArray(weatherProducts.candidate_airports)
+            ? weatherProducts.candidate_airports.slice(0, 6).map((airport) => ({
+                icao: briefingText(airport?.icao, 8),
+                viable: airport?.viable === true,
+                distance_nm: briefingNumber(airport?.distance_nm),
+                estimated_flight_minutes: briefingNumber(
+                  airport?.estimated_flight_minutes
+                ),
+                projected_arrival_battery_pct: briefingNumber(
+                  airport?.projected_arrival_battery_pct
+                ),
+                freshness_state: briefingText(airport?.freshness_state, 20),
+                observation_station: briefingText(airport?.observation_station, 8),
+                observation_distance_nm: briefingNumber(
+                  airport?.observation_distance_nm
+                ),
+                spatial_uncertainty: briefingText(
+                  airport?.spatial_uncertainty,
+                  20
+                ),
+                needsSafeHold: airport?.needsSafeHold === true,
+                failed_checks: Array.isArray(airport?.failed_checks)
+                  ? airport.failed_checks.slice(0, 8).map((check) => briefingText(check, 40))
+                  : [],
+                unmodeled_checks_required: Array.isArray(
+                  airport?.unmodeled_checks_required
+                )
+                  ? airport.unmodeled_checks_required
+                      .slice(0, 8)
+                      .map((check) => briefingText(check, 60))
+                  : [],
+              }))
+            : [],
+        }
+      : null,
   };
 }
 
@@ -378,10 +625,40 @@ function buildFallbackBriefing(assessment) {
     assessment.overall_risk?.score !== undefined
       ? ` Overall worst-case flight risk is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}).`
       : "";
+  const weatherProducts = assessment.weather_products;
+  const frame = weatherProducts?.current_frame;
+  const forecastText = frame
+    ? ` At T+${frame.time_minute ?? "?"}m, forecast status is ${frame.status || "unavailable"} with ${frame.freshness_state || "unknown"} data; projected ceiling ${frame.ceiling_ft ?? "unavailable"} ft and visibility ${frame.visibility_sm ?? "unavailable"} SM.`
+    : "";
+  const viableAirports = Array.isArray(weatherProducts?.candidate_airports)
+    ? weatherProducts.candidate_airports.filter((airport) => airport.viable)
+    : [];
+  const airportsText = viableAirports.length
+    ? ` Modeled viable airport candidates: ${viableAirports
+        .slice(0, 4)
+        .map(
+          (airport) =>
+            `${airport.icao} at ${airport.distance_nm ?? "?"} NM with ${airport.projected_arrival_battery_pct ?? "?"}% projected arrival battery; METAR ${airport.observation_station || "unknown"} is ${airport.observation_distance_nm ?? "?"} NM away (${airport.spatial_uncertainty || "unknown"} uncertainty)`
+        )
+        .join(", ")}. Verify each candidate's runway, NOTAMs, lighting, and services separately.`
+    : " No candidate airport passed all modeled checks; missing or stale safety data is not treated as nominal.";
+  const productSources = Object.entries(weatherProducts?.product_status || {})
+    .map(([product, state]) => `${product}=${state.source || "unknown"}`)
+    .join(", ");
+  const productSourceText = productSources
+    ? ` Product sources: ${productSources}.`
+    : "";
+  const hazardText =
+    frame?.active_hazards?.length > 0
+      ? ` The T+ frame has ${frame.active_hazards.length} horizontal hazard intersection(s); vertical altitude match is not modeled.`
+      : "";
+  const pirepText = frame
+    ? ` Nearby PIREPs: ${frame.nearby_pireps?.length || 0}; no PIREP does not prove smooth or clear air.`
+    : "";
 
   return (
     `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
-    `${currentText}${eventsText}${overallText} ` +
+    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${airportsText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
@@ -407,7 +684,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize the current_conditions snapshot when present: summarize the wind, gust, crosswind, visibility, ceiling, battery, and active weather-cell influences affecting the aircraft now. Then explain the current risk and compare feasible route or diversion choices using their extra distance/time and resulting battery. Distinguish current risk from overall worst-case risk, and remind the pilot that human approval is required.",
+    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain freshness/source caveats, distinguish observed weather from forecast data, and never describe absent PIREPs as proof of smooth or clear air. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks, and remind the pilot that human approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 
