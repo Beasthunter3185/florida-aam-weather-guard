@@ -20,6 +20,33 @@ export const CLEAR_BASELINE_WEATHER = {
 };
 
 export const AIRCRAFT_PRESETS = {
+  light_sport_vfr: {
+    name: "Light Sport / VFR Trainer",
+    max_gust_kt: 18,
+    max_crosswind_kt: 12,
+    cruise_speed_kt: 105,
+    battery_range_nm: 350,
+    min_reserve_pct: 25,
+    ifr_certified: false,
+  },
+  ga_piston_vfr: {
+    name: "4-Seat GA Piston (VFR)",
+    max_gust_kt: 22,
+    max_crosswind_kt: 15,
+    cruise_speed_kt: 115,
+    battery_range_nm: 420,
+    min_reserve_pct: 25,
+    ifr_certified: false,
+  },
+  ga_piston_ifr: {
+    name: "4-Seat GA Piston (IFR-Rated)",
+    max_gust_kt: 24,
+    max_crosswind_kt: 17,
+    cruise_speed_kt: 125,
+    battery_range_nm: 430,
+    min_reserve_pct: 25,
+    ifr_certified: true,
+  },
   evtol_joby: {
     name: "Joby S4 (Tilt-Rotor Air Taxi)",
     max_gust_kt: 30,
@@ -204,6 +231,93 @@ function safeNum(val, fallback) {
   if (val === null || val === undefined || val === "") return fallback;
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
+}
+
+export function evaluateLowAltitudeBand({
+  aircraft,
+  cruiseAltitudeFt = 1500,
+  visibilitySm = null,
+  ceilingFt = null,
+  gustKt = null,
+  crosswindKt = null,
+  convective = false,
+}) {
+  const triggers = [];
+  let score = 0;
+
+  if (
+    typeof ceilingFt === "number" &&
+    ceilingFt <= cruiseAltitudeFt
+  ) {
+    score += aircraft?.ifr_certified ? 45 : 70;
+    triggers.push(
+      `CLOUD_BASE_PENETRATION (${ceilingFt}ft <= ${cruiseAltitudeFt}ft cruise)`
+    );
+  } else if (
+    typeof ceilingFt === "number" &&
+    ceilingFt <= cruiseAltitudeFt + 500
+  ) {
+    score += 35;
+    triggers.push(
+      `CLOUD_CLEARANCE_CAUTION (${ceilingFt}ft within 500ft of ${cruiseAltitudeFt}ft cruise)`
+    );
+  }
+
+  const visibilityMinimum =
+    aircraft?.ifr_certified ? 1 : 3;
+  if (
+    typeof visibilitySm === "number" &&
+    visibilitySm < visibilityMinimum
+  ) {
+    score += aircraft?.ifr_certified ? 45 : 70;
+    triggers.push(
+      `VISIBILITY_BELOW_RATING_MINIMUM (${visibilitySm}SM < ${visibilityMinimum}SM)`
+    );
+  }
+
+  if (
+    typeof gustKt === "number" &&
+    typeof aircraft?.max_gust_kt === "number" &&
+    gustKt >= aircraft.max_gust_kt
+  ) {
+    score += aircraft?.ifr_certified ? 35 : 45;
+    triggers.push(`GUST_LIMIT (${gustKt}kt >= ${aircraft.max_gust_kt}kt)`);
+  } else if (
+    typeof gustKt === "number" &&
+    typeof aircraft?.max_gust_kt === "number" &&
+    gustKt >= aircraft.max_gust_kt * 0.8
+  ) {
+    score += 20;
+    triggers.push(`GUST_Caution (${gustKt}kt / ${aircraft.max_gust_kt}kt)`);
+  }
+
+  if (
+    typeof crosswindKt === "number" &&
+    typeof aircraft?.max_crosswind_kt === "number" &&
+    crosswindKt >= aircraft.max_crosswind_kt
+  ) {
+    score += 35;
+    triggers.push(
+      `CROSSWIND_LIMIT (${crosswindKt}kt >= ${aircraft.max_crosswind_kt}kt)`
+    );
+  }
+
+  if (convective) {
+    score += 45;
+    triggers.push("CONVECTIVE_OR_OUTFLOW_ZONE");
+  }
+
+  score = Math.min(100, score);
+  return {
+    score,
+    status:
+      score >= 80
+        ? "RED"
+        : score >= 35
+          ? "YELLOW"
+          : "GREEN",
+    triggers,
+  };
 }
 
 export function estimateAircraftResilience(aircraft) {

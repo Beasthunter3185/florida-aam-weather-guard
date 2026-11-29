@@ -11,6 +11,13 @@ import {
 } from "../engine/cloudAndHazardLayers.js";
 import { generateStatewideTimeline } from "../engine/statewideTimeline.js";
 import {
+  generateStatewideGrid,
+  generateFloridaGridPoints,
+} from "../engine/statewideGrid.js";
+import {
+  pointInFloridaBoundary,
+} from "../data/floridaBoundary.js";
+import {
   assessDataFreshness,
   assessObservationCoverage,
   resolveRegionalObservation,
@@ -20,6 +27,7 @@ import {
   AIRCRAFT_PRESETS,
   computeSegmentRisk,
   evaluateCandidateAirports,
+  evaluateLowAltitudeBand,
   parseMetarObservation,
   simulateFlightTimeline,
 } from "../riskEngine.js";
@@ -77,6 +85,61 @@ test("off-field METAR coverage reports spatial distance and uncertainty", () => 
   assert.ok(coverage.distanceNm > 0);
   assert.ok(coverage.distanceNm < 20);
   assert.notEqual(coverage.spatialUncertainty, "low");
+});
+
+test("Florida boundary clipping keeps grid points on land and rejects Gulf/Atlantic points", () => {
+  assert.equal(pointInFloridaBoundary(27.95, -82.45), true);
+  assert.equal(pointInFloridaBoundary(25.76, -80.19), true);
+  assert.equal(pointInFloridaBoundary(26.0, -86.0), false);
+  assert.equal(pointInFloridaBoundary(28.5, -77.5), false);
+  const points = generateFloridaGridPoints(0.18);
+  assert.ok(points.length >= 300);
+  assert.ok(points.every((point) => pointInFloridaBoundary(point.lat, point.lon)));
+});
+
+test("statewide grid interpolates hundreds of cells and applies low-altitude aircraft limits", () => {
+  const timeline = generateStatewideGrid({
+    metars: [
+      {
+        stationId: "KLAL",
+        lat: FLORIDA_AIRPORTS.KLAL.lat,
+        lon: FLORIDA_AIRPORTS.KLAL.lon,
+        weather: {
+          wspd: 20,
+          wgst: 32,
+          visib: 3,
+          ceiling_ft: 1400,
+        },
+      },
+    ],
+    tafs: [],
+    pireps: [],
+    inferredZones: [],
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 1500,
+  });
+
+  assert.equal(timeline.length, 61);
+  assert.ok(timeline[0].gridCells.length >= 300);
+  assert.ok(timeline[60].gridCells.length >= 300);
+  const vfr = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 1500,
+    visibilitySm: 2,
+    ceilingFt: 1400,
+    gustKt: 32,
+    crosswindKt: 15,
+  });
+  const ifr = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_ifr,
+    cruiseAltitudeFt: 1500,
+    visibilitySm: 2,
+    ceilingFt: 1400,
+    gustKt: 32,
+    crosswindKt: 15,
+  });
+  assert.ok(vfr.score > ifr.score);
+  assert.ok(["YELLOW", "RED"].includes(vfr.status));
 });
 
 test("statewide timeline returns 61 one-minute frames with regional and corridor structures", () => {

@@ -17,6 +17,7 @@ import {
 import { buildPreflightFRAT } from "./fratAutoFill.js";
 import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
 import { generateStatewideTimeline } from "./engine/statewideTimeline.js";
+import { generateStatewideGrid } from "./engine/statewideGrid.js";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
@@ -172,6 +173,13 @@ app.get("/api/weather-state", async (req, res) => {
     const mode = String(req.query.mode || "live");
     const aircraftPreset =
       String(req.query.aircraft_preset || "regional_ctol");
+    const cruiseAltitudeFt = Math.min(
+      5000,
+      Math.max(
+        1500,
+        toFiniteNumber(req.query.cruise_altitude_ft, 1500)
+      )
+    );
     const aircraft =
       resolveAircraft(
         aircraftPreset,
@@ -202,15 +210,27 @@ app.get("/api/weather-state", async (req, res) => {
       origin: { lat: 27.9889, lon: -82.0186 },
       destination: { lat: 28.4312, lon: -81.3081 },
     });
+    const gridTimeline = generateStatewideGrid({
+      metars,
+      tafs,
+      pireps,
+      inferredZones: inferredHazardZones,
+      aircraft,
+      cruiseAltitudeFt,
+      spacingDeg: 0.18,
+    });
     res.json({
       minutes: 61,
       resolution: "1-minute",
       window: "t+0 through t+60",
       aircraft,
+      cruiseAltitudeFt,
+      gridCellCount: gridTimeline[0]?.gridCells?.length || 0,
       source: snapshot?.metar?.source || "canned-calm",
       fetchedAt: snapshot?.fetchedAt || null,
       inferredHazardZones,
       timeline,
+      gridTimeline,
     });
   } catch (err) {
     res.status(502).json({ error: err.message });

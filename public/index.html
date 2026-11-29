@@ -419,6 +419,24 @@
   <div class="workspace-switcher" aria-label="Workspace mode">
     <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (60-Min Forecast)</button>
     <button type="button" id="flightModeBtn">Flight &amp; FRAT Decision Aid</button>
+    <label style="margin:0; min-width:260px;">
+      Aircraft &amp; Rating Profile
+      <select id="aircraftRatingProfile">
+        <option value="light_sport_vfr">Light Sport / VFR Trainer</option>
+        <option value="ga_piston_vfr">4-Seat GA Piston (VFR)</option>
+        <option value="ga_piston_ifr">4-Seat GA Piston (IFR-Rated)</option>
+        <option value="evtol_archer">Urban eVTOL Air Taxi</option>
+        <option value="regional_ctol" selected>Regional Electric CTOL (IFR-Capable)</option>
+      </select>
+    </label>
+    <label style="margin:0; min-width:170px;">
+      Cruise Altitude
+      <select id="cruiseAltitudeProfile">
+        <option value="1500" selected>1,500 ft MSL</option>
+        <option value="3000">3,000 ft MSL</option>
+        <option value="5000">5,000 ft MSL</option>
+      </select>
+    </label>
   </div>
   <div class="weather-legend" aria-label="Weather map legend">
     <strong>Legend</strong>
@@ -914,6 +932,8 @@
     const briefingOutput = document.getElementById("briefingOutput");
     const weatherModeBtn = document.getElementById("weatherModeBtn");
     const flightModeBtn = document.getElementById("flightModeBtn");
+    const aircraftRatingProfile = document.getElementById("aircraftRatingProfile");
+    const cruiseAltitudeProfile = document.getElementById("cruiseAltitudeProfile");
     const showAirportsToggle = document.getElementById("showAirportsToggle");
     const showWeatherToggle = document.getElementById("showWeatherToggle");
     const showCloudToggle = document.getElementById("showCloudToggle");
@@ -1117,6 +1137,7 @@
     let lastAssessment = null;
     let currentWorkspaceMode = "weather";
     let statewideTimeline = [];
+    let statewideGridTimeline = [];
     let statewideWeatherLoading = false;
     function setWorkspaceMode(mode) {
       currentWorkspaceMode = mode === "flight" ? "flight" : "weather";
@@ -1196,7 +1217,11 @@
             ? aircraftPresetSelect.value
             : "regional_ctol";
         const response = await fetch(
-          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(aircraftPreset)}`
+          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(
+            aircraftRatingProfile?.value || aircraftPreset
+          )}&cruise_altitude_ft=${encodeURIComponent(
+            cruiseAltitudeProfile?.value || "1500"
+          )}`
         );
         if (!response.ok) {
           throw new Error(`Statewide weather request failed (HTTP ${response.status}).`);
@@ -1204,6 +1229,9 @@
         const payload = await response.json();
         statewideTimeline = Array.isArray(payload.timeline)
           ? payload.timeline
+          : [];
+        statewideGridTimeline = Array.isArray(payload.gridTimeline)
+          ? payload.gridTimeline
           : [];
         renderStatewideMinute(currentSimMinute);
       } catch (error) {
@@ -1221,6 +1249,12 @@
         ) ||
         statewideTimeline[0] ||
         null;
+      const gridFrame =
+        statewideGridTimeline.find(
+          (candidate) => candidate.time_minute === minute
+        ) ||
+        statewideGridTimeline[0] ||
+        null;
       if (!frame) {
         timeReadout.textContent = `T+${minute}m`;
         return;
@@ -1232,47 +1266,59 @@
       inferredHazardGroup.clearLayers();
 
       if (showWeatherToggle.checked) {
-        for (const region of frame.regional || []) {
+        for (const region of gridFrame?.gridCells || frame?.regional || []) {
           const color =
             region.status === "RED"
               ? "#dc2626"
               : region.status === "YELLOW"
                 ? "#d97706"
                 : "#16a34a";
-          L.circle([region.lat, region.lon], {
-            pane: "cloudPane",
-            radius: Math.max(28, Number(region.radiusNm) || 38) * 1852,
+          const half = Number(region.halfSpacing) || 0.09;
+          L.polygon([
+            [region.lat - half, region.lon - half],
+            [region.lat - half, region.lon + half],
+            [region.lat + half, region.lon + half],
+            [region.lat + half, region.lon - half],
+          ], {
+            pane: "gridPane",
             color,
-            weight: 1,
+            weight: 0,
+            opacity: 0,
             fillColor: color,
             fillOpacity:
               region.status === "RED"
-                ? 0.20
+                ? 0.34
                 : region.status === "YELLOW"
-                  ? 0.16
-                  : 0.10,
+                  ? 0.28
+                  : 0.18,
             interactive: true,
           })
             .addTo(weatherOverlayGroup)
             .bindTooltip(
-              `${region.icao} · ${region.status} · ${region.flightCategory} · ${region.coverage}${region.ceilingFt !== null ? ` ${region.ceilingFt} ft` : ""}`,
+              `${region.status} · ${region.flightCategory} · ${region.coverage}${region.ceilingFt !== null ? ` · ${region.ceilingFt} ft` : ""}${region.convective ? " · Convective" : ""}`,
               { sticky: true }
             );
         }
       }
 
       if (showCloudToggle.checked) {
-        for (const sheet of frame.cloudSheets || []) {
-          L.circle([sheet.lat, sheet.lon], {
+        for (const sheet of gridFrame?.cloudCells || []) {
+          const half = Number(sheet.halfSpacing) || 0.09;
+          L.polygon([
+            [sheet.lat - half, sheet.lon - half],
+            [sheet.lat - half, sheet.lon + half],
+            [sheet.lat + half, sheet.lon + half],
+            [sheet.lat + half, sheet.lon - half],
+          ], {
             pane: "cloudPane",
-            radius: Math.max(30, Number(sheet.radiusNm) || 38) * 1852,
             color:
               sheet.coverage === "OVC"
-                ? "#475569"
+                ? "#94a3b8"
                 : sheet.coverage === "BKN"
-                  ? "#64748b"
-                  : "#60a5fa",
-            weight: 1,
+                  ? "#bfdbfe"
+                  : "#dbeafe",
+            weight: 0,
+            opacity: 0,
             fillColor:
               sheet.coverage === "OVC"
                 ? "#94a3b8"
@@ -1286,11 +1332,7 @@
                   ? 0.24
                   : 0.16,
             interactive: false,
-          })
-            .addTo(cloudLayerGroup)
-            .bindTooltip(
-              `${sheet.icao} · ${sheet.coverage}${sheet.ceilingFt !== null ? ` · Ceiling ${sheet.ceilingFt} ft` : ""}`
-            );
+          }).addTo(cloudLayerGroup);
         }
       }
 
@@ -1301,14 +1343,14 @@
             [destPoint.lat, destPoint.lon],
           ],
           {
-            pane: "corridorPane",
+            pane: "routePane",
             color:
               frame.corridor.status === "RED"
                 ? "#dc2626"
                 : frame.corridor.status === "YELLOW"
                   ? "#d97706"
                   : "#16a34a",
-            weight: 12,
+            weight: 4,
             opacity: 0.30,
             interactive: false,
           }
@@ -1326,6 +1368,25 @@
     }
     weatherModeBtn.addEventListener("click", () => setWorkspaceMode("weather"));
     flightModeBtn.addEventListener("click", () => setWorkspaceMode("flight"));
+    aircraftRatingProfile.addEventListener("change", () => {
+      const presetMap = {
+        light_sport_vfr: "ga_trainer_c152",
+        ga_piston_vfr: "ga_trainer_c172",
+        ga_piston_ifr: "ga_trainer_pa28",
+        evtol_archer: "evtol_archer",
+        regional_ctol: "regional_ctol",
+      };
+      if (aircraftPresetSelect.value !== presetMap[aircraftRatingProfile.value]) {
+        aircraftPresetSelect.value =
+          presetMap[aircraftRatingProfile.value] || "regional_ctol";
+        syncCustomAircraftForm();
+        updateAircraftResilienceReadout();
+      }
+      loadStatewideWeather();
+    });
+    cruiseAltitudeProfile.addEventListener("change", () => {
+      loadStatewideWeather();
+    });
 
     let liveMetarsByStation = null;
     let liveMetarsFetchedAt = 0;
@@ -2666,6 +2727,9 @@
     map.createPane("cloudPane");
     map.getPane("cloudPane").style.zIndex = "400";
     map.getPane("cloudPane").style.pointerEvents = "none";
+    map.createPane("gridPane");
+    map.getPane("gridPane").style.zIndex = "300";
+    map.getPane("gridPane").style.pointerEvents = "none";
     map.createPane("corridorPane");
     map.getPane("corridorPane").style.zIndex = "350";
     map.getPane("corridorPane").style.pointerEvents = "none";
@@ -4554,18 +4618,18 @@
           if (!Number.isFinite(ceiling) || !entry.aircraft_position) continue;
           const severe = ceiling < 1000;
           const caution = ceiling < 3000;
-          L.circle(
-            [entry.aircraft_position.lat, entry.aircraft_position.lon],
-            {
-              pane: "cloudPane",
-              radius: 2.2 * 1852,
-              color: severe ? "#dc2626" : caution ? "#d97706" : "#60a5fa",
-              fillColor: severe ? "#dc2626" : caution ? "#d97706" : "#93c5fd",
-              fillOpacity: severe ? 0.26 : caution ? 0.18 : 0.08,
-              weight: 1,
-              interactive: false,
-            }
-          ).addTo(cloudLayerGroup);
+          L.polygon([
+            [entry.aircraft_position.lat - 0.08, entry.aircraft_position.lon - 0.10],
+            [entry.aircraft_position.lat - 0.08, entry.aircraft_position.lon + 0.10],
+            [entry.aircraft_position.lat + 0.08, entry.aircraft_position.lon + 0.10],
+            [entry.aircraft_position.lat + 0.08, entry.aircraft_position.lon - 0.10],
+          ], {
+            pane: "cloudPane",
+            stroke: false,
+            fillColor: severe ? "#94a3b8" : caution ? "#bfdbfe" : "#dbeafe",
+            fillOpacity: severe ? 0.30 : caution ? 0.24 : 0.16,
+            interactive: false,
+          }).addTo(cloudLayerGroup);
         }
       }
     }
