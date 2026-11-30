@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { FLORIDA_BOUNDS } from "../data/floridaBoundary.js";
 import {
+  annotateHazardAltitude,
+  classifyHazardAltitude,
+  evaluatePlaybackPrompt,
+  verticalClearanceFt,
+} from "../engine/weatherState.js";
+import {
   AIRCRAFT_PRESETS,
   CLEAR_BASELINE_WEATHER,
   DEFAULT_ACTION_THRESHOLD,
@@ -30,6 +36,33 @@ import {
 const origin = { lat: 27.5, lon: -81, code: "KLAL" };
 const aircraftPos = { lat: 27.75, lon: -80.7 };
 const destination = { lat: 28, lon: -80.4, code: "KMCO" };
+
+test("hazard altitude uses real bounds and reports missing vertical extent", () => {
+  const hazard = { hazardType: "icing", minAltFt: 2000, maxAltFt: 4000, hazardReason: "Reported icing" };
+  assert.equal(annotateHazardAltitude(hazard, 1000).relation, "above-cruise");
+  assert.equal(annotateHazardAltitude(hazard, 3000).appliesAtAltitude, true);
+  assert.equal(annotateHazardAltitude(hazard, 5000).relation, "below-cruise");
+  assert.equal(annotateHazardAltitude(hazard, 3000).hazardReason, "Reported icing");
+  assert.equal(classifyHazardAltitude({ hazardType: "icing", cruiseAltitudeFt: 1500 }).appliesAtAltitude, null);
+  assert.equal(classifyHazardAltitude({ hazardType: "convective", cruiseAltitudeFt: 1500 }).appliesAtAltitude, true);
+  assert.equal(classifyHazardAltitude({ hazardType: "icing", freezingLevelFt: 3000, cruiseAltitudeFt: 1500 }).relation, "above-cruise");
+  assert.equal(verticalClearanceFt(2000, 1500), 500);
+  assert.equal(verticalClearanceFt(null, 1500), null);
+});
+
+test("playback prompts distinguish threshold, cell entry, and new actionable lookahead", () => {
+  const entry = { risk: { score: 45, status: "CAUTION", triggers: [], forecast_first_exposure_minute: 10, pilot_options: [] } };
+  const previous = { score: 30, hazardIds: [], forecastIds: [] };
+  assert.equal(evaluatePlaybackPrompt({ entry, previous, threshold: 50 }).shouldPrompt, false);
+  assert.equal(evaluatePlaybackPrompt({ entry: { risk: { ...entry.risk, score: 50 } }, previous, threshold: 50 }).reason, "threshold-crossing");
+  const inCell = { ...entry, active_event_ids: ["A"], risk: { ...entry.risk, event_entry_prompt: true } };
+  assert.equal(evaluatePlaybackPrompt({ entry: inCell, previous }).reason, "event-entry");
+  assert.equal(evaluatePlaybackPrompt({ entry: inCell, previous: { ...previous, hazardIds: ["A"] } }).shouldPrompt, false);
+  const forecast = { risk: { ...entry.risk, preemptive_skirt_available: true, preemptive_event_ids: ["B"], pilot_options: [{ proactive_skirt_candidate: true, feasible: true }] } };
+  assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous }).reason, "preemptive-hazard");
+  assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous: { ...previous, forecastIds: ["B"] } }).shouldPrompt, false);
+  assert.equal(evaluatePlaybackPrompt({ entry: { risk: { score: 0, status: "HOLD", triggers: [] } }, previous }).reason, "hard-stop");
+});
 const severeWeather = {
   wspd: 20,
   wgst: 50,
@@ -93,6 +126,28 @@ test("airborne hold and return are separate options with the configured hold int
   assert.equal(returnOption.route_waypoints.at(-1).lat, origin.lat);
   assert.equal(returnOption.route_waypoints.at(-1).lon, origin.lon);
   assert.ok(returnOption.remaining_flight_minutes > 0);
+});
+
+test("event timeline retains station risk when an altered path clears a cell", () => {
+  const simulation = simulateFlightTimeline({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    baselineWeather: { wspd: 0, wgst: 38, wdir: 65, visib: 10, ceiling_ft: 10000, wxString: "" },
+    origin: FLORIDA_AIRPORTS.KLAL,
+    destination: FLORIDA_AIRPORTS.KMCO,
+    flightHeadingDeg: 65,
+    weatherEvents: [{
+      id: "WX-BASELINE",
+      lat: FLORIDA_AIRPORTS.KLAL.lat,
+      lon: FLORIDA_AIRPORTS.KLAL.lon,
+      presetKey: "medium",
+      startRadiusNm: 8,
+      durationMinutes: 30,
+    }],
+  });
+  const entry = simulation.timeline[0];
+  assert.match(entry.weather_source, /^event:/);
+  assert.equal(entry.baseline_weather_source, "baseline");
+  assert.equal(entry.baseline_risk.score, 45);
 });
 
 test("airborne hold reserve includes the hold interval and the remaining route", () => {

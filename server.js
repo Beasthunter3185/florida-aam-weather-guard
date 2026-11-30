@@ -19,6 +19,7 @@ import { buildPreflightFRAT } from "./fratAutoFill.js";
 import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
 import { generateStatewideTimeline } from "./engine/statewideTimeline.js";
 import { generateStatewideGrid } from "./engine/statewideGrid.js";
+import { annotateHazardsForAltitude } from "./engine/weatherState.js";
 import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
@@ -42,6 +43,11 @@ const port = process.env.PORT || 8080;
 const host = process.env.HOST || "0.0.0.0";
 
 app.use(express.json());
+app.get("/engine/weatherState.js", (req, res) => {
+  res.type("text/javascript").sendFile(
+    path.join(__dirname, "engine", "weatherState.js")
+  );
+});
 app.use(express.static(path.join(__dirname, "public")));
 
 const METAR_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -202,6 +208,11 @@ function compactGridTimeline(gridTimeline) {
       cell.crosswindKt,
       Boolean(cell.convective),
       cell.hazardType,
+      cell.hazardReason,
+      cell.altitudeRelevance,
+      Boolean(cell.hazardAppliesAtAltitude),
+      cell.hazardMinAltFt,
+      cell.hazardMaxAltFt,
     ]),
     cloudCells: (frame.cloudCells || []).map((cell) => [
       cell.lat,
@@ -303,10 +314,13 @@ app.get("/api/weather-state", async (req, res) => {
       gairmets,
       sigmets,
     });
-    const combinedHazardZones = mergeActiveHazards({
-      inferredZones: inferredHazardZones,
-      placedEvents: placedWeatherEvents,
-    });
+    const combinedHazardZones = annotateHazardsForAltitude(
+      mergeActiveHazards({
+        inferredZones: inferredHazardZones,
+        placedEvents: placedWeatherEvents,
+      }),
+      cruiseAltitudeFt
+    );
     const timeline = generateStatewideTimeline({
       metars,
       tafs,
@@ -364,6 +378,7 @@ app.get("/api/weather-state", async (req, res) => {
             gustKt: cell.gustKt,
             crosswindKt: cell.crosswindKt,
             convective: Boolean(cell.convective),
+            hazardPenalty: cell.hazardPenalty,
           });
           if (assessment.score > highestScore) {
             highestScore = assessment.score;
@@ -418,7 +433,7 @@ app.get("/api/weather-state", async (req, res) => {
       cachedAt: Date.now(),
       payload: weatherStatePayload,
     });
-    if (weatherStateCache.size > 40) {
+    if (weatherStateCache.size > 8) {
       const oldestKey =
         weatherStateCache.keys().next().value;
       if (oldestKey) weatherStateCache.delete(oldestKey);
@@ -521,26 +536,44 @@ app.post("/api/assess", async (req, res) => {
         gairmets: weatherSnapshot.gairmet.data,
         sigmets: weatherSnapshot.airsigmet.data,
       });
-      const inferredEvents = inferredHazardZones.map((zone, index) => ({
-        id: zone.id,
-        presetKey:
-          zone.hazardType.includes("convective") ||
-          zone.hazardType.includes("turbulence")
-            ? "medium"
-            : "small",
-        shape: "cylinder",
-        strengthProfile: "uniform",
-        lat: zone.lat,
-        lon: zone.lon,
-        headingDeg: 0,
-        speedKt: 0,
-        startRadiusNm: zone.radiusNm,
-        endRadiusNm: zone.radiusNm,
-        durationMinutes: 60,
-        radialDecayPerNm: 0,
-        origin: "inferred-live",
-        sourceReportIds: zone.sources,
-      }));
+      inferredHazardZones = annotateHazardsForAltitude(
+        inferredHazardZones,
+        safeCruiseAltitudeFt
+      );
+      const assessmentTime = Date.now();
+      const inferredEvents = inferredHazardZones.filter(
+        (zone) => zone.appliesAtAltitude !== false
+      ).map((zone) => {
+        const validFrom = Date.parse(zone.validFrom);
+        const validTo = Date.parse(zone.validTo);
+        const startMinute = Number.isFinite(validFrom)
+          ? Math.max(0, Math.ceil((validFrom - assessmentTime) / 60000))
+          : 0;
+        const durationMinutes = Number.isFinite(validTo)
+          ? Math.max(5, Math.floor((validTo - assessmentTime) / 60000) - startMinute)
+          : 60;
+        return {
+          id: zone.id,
+          presetKey:
+            zone.hazardType.includes("convective") ||
+            zone.hazardType.includes("turbulence")
+              ? "medium"
+              : "small",
+          shape: "cylinder",
+          strengthProfile: "uniform",
+          lat: zone.lat,
+          lon: zone.lon,
+          headingDeg: 0,
+          speedKt: 0,
+          startMinute,
+          startRadiusNm: zone.radiusNm,
+          endRadiusNm: zone.radiusNm,
+          durationMinutes,
+          radialDecayPerNm: 0,
+          origin: "inferred-live",
+          sourceReportIds: zone.sources,
+        };
+      });
       effectiveWeatherEvents = [
         ...effectiveWeatherEvents,
         ...inferredEvents,
@@ -710,6 +743,7 @@ app.post("/api/assess", async (req, res) => {
         gairmets: weatherSnapshot?.gairmet?.data || [],
         airsigmets: weatherSnapshot?.airsigmet?.data || [],
         fetchedAt: weatherSnapshot?.fetchedAt,
+        cruiseAltitudeFt: safeCruiseAltitudeFt,
       })
     : simulation.timeline.map((step) => {
         const score = Number(step.risk?.score || 0);

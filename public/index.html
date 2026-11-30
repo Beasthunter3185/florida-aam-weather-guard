@@ -253,8 +253,8 @@
     }
     .drawer-edge-tab {
       position: absolute;
-      top: 50%;
-      z-index: 1200;
+      top: 30%;
+      z-index: 1300;
       min-height: 44px;
       padding: 0.55rem 0.7rem;
       color: #ffffff;
@@ -556,13 +556,41 @@
     .leaflet-control-container {
       z-index: 1000;
     }
-    .compact-top-layers {
-      margin: 0.35rem 0 0.55rem;
+    .compact-map-layers {
+      margin: 0;
       padding: 0.45rem 0.65rem;
-      border: 1px solid #bfd3e8;
+      border: 1px solid #75b7e7;
       border-radius: 10px;
-      background: #eff6ff;
-      box-shadow: 0 5px 16px rgba(15, 41, 74, 0.08);
+      color: #f8fbff;
+      background: rgba(18, 59, 98, 0.94);
+      box-shadow: 0 5px 18px rgba(15, 41, 74, 0.22);
+    }
+    #layerControlsPanel {
+      position: absolute;
+      z-index: 1250;
+      left: 15px;
+      right: 15px;
+      bottom: 15px;
+      width: auto;
+      box-sizing: border-box;
+      min-width: 0;
+      max-height: 45%;
+      overflow: auto;
+      transition: left 180ms ease, right 180ms ease;
+    }
+    #layerControlsPanel .panel-header {
+      align-items: center;
+      gap: 0.75rem;
+      margin: 0;
+      flex-wrap: wrap;
+    }
+    #layerControlsPanel .inline-check {
+      color: #f8fbff;
+    }
+    #layerControlsPanel button {
+      margin: 0;
+      color: #0f294a;
+      background: #f8fafc;
     }
     .weather-legend {
       display: flex;
@@ -698,15 +726,15 @@
     }
     @media (max-width: 900px) {
       .side-drawer {
-        width: 82vw;
+        width: min(82vw, calc(100% - 180px));
         max-width: none;
         min-width: 0;
       }
       .left-drawer-tab.open {
-        left: calc(82vw - 44px);
+        left: calc(min(82vw, 100% - 180px) - 44px);
       }
       .right-drawer-tab.open {
-        right: calc(82vw - 44px);
+        right: calc(min(82vw, 100% - 180px) - 44px);
       }
       .map-timeline-layout {
         grid-template-columns: 1fr;
@@ -720,78 +748,32 @@
         max-height: none;
         overflow-y: visible;
       }
-    }
-
-    function prefetchUpcomingWeatherFrames() {
-      if (currentWorkspaceMode !== "weather") return;
-      const mode =
-        stormSelect?.value === "calm"
-          ? "calm"
-          : "live";
-      const aircraftPreset =
-        aircraftRatingProfile?.value ||
-        aircraftPresetSelect?.value ||
-        "regional_ctol";
-      const customAircraft =
-        aircraftPreset === "custom" ||
-        aircraftPreset.startsWith("custom:")
-          ? getCustomAircraftByValue(aircraftPreset) ||
-            (aircraftPreset === "custom"
-              ? {
-                  name: document.getElementById("custom_aircraft_name").value,
-                  rating: document.getElementById("custom_rating_profile").value,
-                  max_gust_kt: Number(document.getElementById("custom_max_gust_kt").value),
-                  max_crosswind_kt: Number(document.getElementById("custom_max_crosswind_kt").value),
-                  cruise_speed_kt: Number(document.getElementById("custom_cruise_speed_kt").value),
-                  battery_range_nm: Number(document.getElementById("custom_energy_range_nm").value),
-                  min_reserve_pct: Number(document.getElementById("custom_min_reserve_pct").value),
-                  min_ceiling_ft: Number(document.getElementById("custom_min_ceiling_ft").value),
-                  min_visibility_sm: Number(document.getElementById("custom_min_visibility_sm").value),
-                  ifr_certified: document.getElementById("custom_ifr_certified").checked,
-                }
-              : null)
-          : null;
-      const customParam = customAircraft
-        ? `&custom_aircraft=${encodeURIComponent(JSON.stringify(customAircraft))}`
-        : "";
-      const placedParam =
-        `&weather_events=${encodeURIComponent(JSON.stringify(weatherEvents))}`;
-      for (
-        let minute = currentSimMinute + 1;
-        minute <= 90 && minute <= currentSimMinute + 8;
-        minute += 1
-      ) {
-        const frameCacheKey = JSON.stringify({
-          mode,
-          aircraftPreset,
-          customAircraft,
-          weatherEvents,
-          minute,
-          cruiseAltitude:
-            cruiseAltitudeProfile?.value || "1500",
-        });
-        if (weatherFrameCache.has(frameCacheKey)) continue;
-        const url =
-          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(aircraftPreset)}&cruise_altitude_ft=${encodeURIComponent(cruiseAltitudeProfile?.value || "1500")}&minute=${minute}&grid_spacing=0.045${customParam}${placedParam}`;
-        fetch(url)
-          .then((response) =>
-            response.ok ? response.json() : null
-          )
-          .then((payload) => {
-            if (!payload) return;
-            weatherFrameCache.set(
-              frameCacheKey,
-              payload
-            );
-            if (weatherFrameCache.size > 60) {
-              const oldest =
-                weatherFrameCache.keys().next().value;
-              if (oldest) weatherFrameCache.delete(oldest);
-            }
-          })
-          .catch(() => {});
+      #layerControlsPanel .panel-header {
+        display: flex;
+      }
+      #layerControlsPanel {
+        padding: 0.35rem;
+        font-size: 0.75rem;
+        line-height: 1.2;
+      }
+      #layerControlsPanel .panel-header > strong {
+        display: none;
+      }
+      #layerControlsPanel .pick-row {
+        gap: 0.25rem;
+        margin: 0;
+      }
+      #layerControlsPanel .inline-check {
+        margin: 0;
+        font-size: 0.75rem;
+        line-height: 1.2;
+      }
+      #layerControlsPanel button {
+        padding: 0.3rem;
+        font-size: 0.75rem;
       }
     }
+
     @media (max-width: 540px) {
       body { margin-top: 0.75rem; }
       .top-banner { padding: 0.85rem; }
@@ -1135,6 +1117,7 @@
             <input type="checkbox" id="showCorridorToggle" checked />
             Statewide / Corridor risk shading
           </label>
+          <button type="button" id="resetFloatingControlsBtn">Reset Controls</button>
         </div>
       </div>
     </div>
@@ -1271,7 +1254,13 @@
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     crossorigin=""
   ></script>
-  <script>
+  <script type="module">
+    import {
+      annotateHazardAltitude,
+      evaluateAltitudeWeatherRisk,
+      evaluatePlaybackPrompt,
+      verticalClearanceFt,
+    } from "/engine/weatherState.js";
     const WAYPOINT_PRESETS = {
       KCOI: { name: "Merritt Island Airport (KCOI · ref KMLB)", lat: 28.3417, lon: -80.6856 },
       KMLB: { name: "Melbourne / Space Coast (KMLB)", lat: 28.1028, lon: -80.6458 },
@@ -1323,6 +1312,7 @@
     const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
     const LIVE_METAR_CACHE_TTL_MS = 5 * 60 * 1000;
+    const GRID_SPACING_DEG = 0.09;
     const actionThresholdInput = document.getElementById("action_threshold");
     const stationSelect = document.getElementById("station");
     const alternateSelect = document.getElementById("alternate_preset");
@@ -1335,12 +1325,6 @@
         throw new Error(`Airport catalog request failed (HTTP ${response.status}).`);
       }
       const payload = await response.json();
-      weatherFrameCache.set(frameCacheKey, payload);
-      if (weatherFrameCache.size > 60) {
-        const oldest =
-          weatherFrameCache.keys().next().value;
-        if (oldest) weatherFrameCache.delete(oldest);
-      }
       for (const airport of payload.airports || []) {
         airportCatalogByCode[airport.icao] = airport;
         WAYPOINT_PRESETS[airport.icao] = {
@@ -1984,8 +1968,81 @@
     let statewideTimeline = [];
     let statewideGridTimeline = [];
     let statewideAircraftCatalogTimeline = [];
+    let statewideInferredHazardZones = [];
     let statewideWeatherLoading = false;
+    let statewideWeatherReloadQueued = false;
     const weatherFrameCache = new Map();
+    function retainWeatherFrames(key, payload) {
+      weatherFrameCache.set(key, payload);
+      while (weatherFrameCache.size > 12) {
+        const oldest = weatherFrameCache.keys().next().value;
+        if (!oldest) break;
+        weatherFrameCache.delete(oldest);
+      }
+    }
+    function prefetchUpcomingWeatherFrames() {
+      if (currentWorkspaceMode !== "weather") return;
+      const mode =
+        stormSelect?.value === "calm"
+          ? "calm"
+          : "live";
+      const aircraftPreset =
+        aircraftRatingProfile?.value ||
+        aircraftPresetSelect?.value ||
+        "regional_ctol";
+      const customAircraft =
+        aircraftPreset === "custom" ||
+        aircraftPreset.startsWith("custom:")
+          ? getCustomAircraftByValue(aircraftPreset) ||
+            (aircraftPreset === "custom"
+              ? {
+                  name: document.getElementById("custom_aircraft_name").value,
+                  rating: document.getElementById("custom_rating_profile").value,
+                  max_gust_kt: Number(document.getElementById("custom_max_gust_kt").value),
+                  max_crosswind_kt: Number(document.getElementById("custom_max_crosswind_kt").value),
+                  cruise_speed_kt: Number(document.getElementById("custom_cruise_speed_kt").value),
+                  battery_range_nm: Number(document.getElementById("custom_energy_range_nm").value),
+                  min_reserve_pct: Number(document.getElementById("custom_min_reserve_pct").value),
+                  min_ceiling_ft: Number(document.getElementById("custom_min_ceiling_ft").value),
+                  min_visibility_sm: Number(document.getElementById("custom_min_visibility_sm").value),
+                  ifr_certified: document.getElementById("custom_ifr_certified").checked,
+                }
+              : null)
+          : null;
+      const customParam = customAircraft
+        ? `&custom_aircraft=${encodeURIComponent(JSON.stringify(customAircraft))}`
+        : "";
+      const placedParam =
+        `&weather_events=${encodeURIComponent(JSON.stringify(weatherEvents))}`;
+      for (
+        let minute = currentSimMinute + 1;
+        minute <= 90 && minute <= currentSimMinute + 3;
+        minute += 1
+      ) {
+        const frameCacheKey = JSON.stringify({
+          mode,
+          aircraftPreset,
+          customAircraft,
+          weatherEvents,
+          minute,
+          cruiseAltitude:
+            cruiseAltitudeProfile?.value || "1500",
+          gridSpacing: GRID_SPACING_DEG,
+        });
+        if (weatherFrameCache.has(frameCacheKey)) continue;
+        fetch(
+          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(aircraftPreset)}&cruise_altitude_ft=${encodeURIComponent(cruiseAltitudeProfile?.value || "1500")}&minute=${minute}&grid_spacing=${GRID_SPACING_DEG}${customParam}${placedParam}`
+        )
+          .then((response) =>
+            response.ok ? response.json() : null
+          )
+          .then((payload) => {
+            if (payload) retainWeatherFrames(frameCacheKey, payload);
+          })
+          .catch(() => {});
+      }
+    }
+
     function normalizeCompactGridFrame(frame) {
       if (
         !frame ||
@@ -2013,6 +2070,11 @@
           crosswindKt: row[11],
           convective: Boolean(row[12]),
           hazardType: row[13],
+          hazardReason: row[14],
+          altitudeRelevance: row[15],
+          hazardAppliesAtAltitude: Boolean(row[16]),
+          hazardMinAltFt: row[17],
+          hazardMaxAltFt: row[18],
         })),
         cloudCells: (frame.cloudCells || []).map((row) => ({
           lat: row[0],
@@ -2031,6 +2093,13 @@
     let weatherProbePoint = { lat: 28.15, lon: -81.65 };
     let vocabularyMode = "plain";
     function setWorkspaceMode(mode) {
+      stopPlayback();
+      pendingPrompt = null;
+      pausedForPrompt = false;
+      previousFlightEntrySnapshot = null;
+      setPickMode(null);
+      currentSimMinute = 0;
+      timeSlider.value = 0;
       currentWorkspaceMode = mode === "flight" ? "flight" : "weather";
       weatherModeBtn.classList.toggle(
         "active-mode",
@@ -2115,6 +2184,12 @@
             Number(lastAssessment.simulation.total_flight_minutes) || 60;
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
+          updateAircraftMarkerAtTime(0, false);
+        } else {
+          timeSlider.disabled = true;
+          playSimBtn.disabled = true;
+          resetFlightBtn.disabled = true;
+          replayFlightBtn.disabled = true;
         }
         renderPreflightAndManeuverCards();
         renderCorridorAndCloudLayers();
@@ -2122,7 +2197,10 @@
     }
 
     async function loadStatewideWeather() {
-      if (statewideWeatherLoading) return;
+      if (statewideWeatherLoading) {
+        statewideWeatherReloadQueued = true;
+        return;
+      }
       statewideWeatherLoading = true;
       try {
         const mode =
@@ -2164,6 +2242,7 @@
           minute: currentSimMinute,
           cruiseAltitude:
             cruiseAltitudeProfile?.value || "1500",
+          gridSpacing: GRID_SPACING_DEG,
         });
         const cachedPayload =
           weatherFrameCache.get(frameCacheKey);
@@ -2174,6 +2253,9 @@
           statewideGridTimeline = Array.isArray(cachedPayload.gridTimeline)
             ? cachedPayload.gridTimeline.map(normalizeCompactGridFrame)
             : [];
+          statewideInferredHazardZones = Array.isArray(
+            cachedPayload.inferredHazardZones
+          ) ? cachedPayload.inferredHazardZones : [];
           renderStatewideMinute(currentSimMinute);
           return;
         }
@@ -2182,18 +2264,31 @@
             aircraftPreset
           )}&cruise_altitude_ft=${encodeURIComponent(
             cruiseAltitudeProfile?.value || "1500"
-          )}&minute=${encodeURIComponent(currentSimMinute)}&grid_spacing=0.045${customParam}${placedParam}`
+          )}&minute=${encodeURIComponent(currentSimMinute)}&grid_spacing=${GRID_SPACING_DEG}${customParam}${placedParam}`
         );
         if (!response.ok) {
           throw new Error(`Statewide weather request failed (HTTP ${response.status}).`);
         }
         const payload = await response.json();
+        const requestKey = JSON.parse(frameCacheKey);
+        if (statewideWeatherReloadQueued ||
+            requestKey.minute !== currentSimMinute ||
+            requestKey.cruiseAltitude !== (cruiseAltitudeProfile?.value || "1500") ||
+            requestKey.aircraftPreset !== (aircraftRatingProfile?.value || aircraftPresetSelect?.value || "regional_ctol") ||
+            requestKey.mode !== (stormSelect?.value === "calm" ? "calm" : "live") ||
+            JSON.stringify(requestKey.weatherEvents) !== JSON.stringify(weatherEvents)) {
+          statewideWeatherReloadQueued = true;
+          return;
+        }
         statewideTimeline = Array.isArray(payload.timeline)
           ? payload.timeline
           : [];
         statewideGridTimeline = Array.isArray(payload.gridTimeline)
           ? payload.gridTimeline.map(normalizeCompactGridFrame)
           : [];
+        statewideInferredHazardZones = Array.isArray(
+          payload.inferredHazardZones
+        ) ? payload.inferredHazardZones : [];
         statewideAircraftCatalogTimeline = Array.isArray(
           payload.aircraftCatalogTimeline
         )
@@ -2207,12 +2302,17 @@
             []
         );
         renderStatewideMinute(currentSimMinute);
+        retainWeatherFrames(frameCacheKey, payload);
         prefetchUpcomingWeatherFrames();
       } catch (error) {
         stepSummary.textContent =
           `Statewide forecast unavailable: ${error.message}`;
       } finally {
         statewideWeatherLoading = false;
+        if (statewideWeatherReloadQueued) {
+          statewideWeatherReloadQueued = false;
+          loadStatewideWeather();
+        }
       }
     }
 
@@ -2232,10 +2332,11 @@
             : `Current: ${currentRisk}/100`;
       }
       if (quickPeakRisk) {
+        const label = currentWorkspaceMode === "weather" ? "Statewide peak" : "Peak ahead";
         quickPeakRisk.textContent =
           peakRisk === null
-            ? "Peak Ahead: —"
-            : `Peak Ahead: ${peakRisk}/100`;
+            ? `${label}: —`
+            : `${label}: ${peakRisk}/100`;
       }
       if (quickPlayPauseBtn) {
         quickPlayPauseBtn.textContent =
@@ -2322,17 +2423,17 @@
         nearestAirport?.name ||
         nearestAirport?.icao ||
         "Central Florida";
-      const ceiling = Number(nearestRegion.ceilingFt);
-      const cruiseAltitude =
-        Number(cruiseAltitudeProfile.value) || 1500;
-      const verticalMargin =
-        Number.isFinite(ceiling)
-          ? Math.round(ceiling - cruiseAltitude)
-          : null;
+      const verticalMargin = verticalClearanceFt(
+        nearestRegion.ceilingFt, cruiseAltitudeProfile.value
+      );
       const nearestActiveText =
         nearestActive
-          ? `${plainDistance(activeDistance)} · ${vocabularyMode === "plain" ? (nearestActive.hazardType || nearestActive.status).replace("convective", "storm/convective") : (nearestActive.hazardType || nearestActive.status)}`
+          ? `${plainDistance(activeDistance)} · ${vocabularyMode === "plain" ? (nearestActive.hazardType || nearestActive.status).replace("convective", "storm/convective") : (nearestActive.hazardType || nearestActive.status)} · ${nearestActive.altitudeRelevance || "Altitude relevance unavailable"}`
           : "None nearby";
+      const hazardWhy =
+        nearestActive?.hazardReason
+          ? `Why: ${nearestActive.hazardReason}`
+          : "";
       const whyText =
         status === "NO-GO" || status === "CAUTION"
           ? primaryRiskWhy(nearestRegion)
@@ -2350,6 +2451,7 @@
         `${weatherProbePoint.lat.toFixed(4)}, ${weatherProbePoint.lon.toFixed(4)} · T+${minute}m<br>` +
         `<strong>${status}</strong> · Risk ${nearestRegion.riskScore}/100<br>` +
         `${whyText ? `<span>${whyText}</span><br>` : ""}` +
+        `${hazardWhy ? `<span>${hazardWhy}</span><br>` : ""}` +
         `${windText}<br>` +
         `${ceilingText} · ${clearanceText}<br>` +
         `${visibilityText} · <span title="${aviationGlossary.NM}">Active Cell ${nearestActiveText}</span>`;
@@ -2358,13 +2460,19 @@
         `Weather Point: <strong>${cityName} · ${weatherProbePoint.lat.toFixed(4)}, ${weatherProbePoint.lon.toFixed(4)}</strong> · ` +
         `<strong>${status}</strong> · Risk ${nearestRegion.riskScore}/100 · T+${minute}m · ` +
         `${whyText ? `${whyText} · ` : ""}` +
+        `${hazardWhy ? `${hazardWhy} · ` : ""}` +
         `Wind ${windText} · ` +
         `${ceilingText} · ${clearanceText} · ` +
         `${visibilityText} · <span title="${aviationGlossary.NM}">Active Cell ${nearestActiveText}</span> · ` +
         `<span class="hint">${aircraftName}</span>`;
+      window.nudgeFloatingControls?.();
     }
 
     function renderStatewideMinute(minute) {
+      if (currentWorkspaceMode !== "weather") {
+        renderCorridorAndCloudLayers();
+        return;
+      }
       const frame =
         statewideTimeline.find(
           (candidate) => candidate.time_minute === minute
@@ -2374,11 +2482,16 @@
       const gridFrame =
         statewideGridTimeline.find(
           (candidate) => candidate.time_minute === minute
-        ) ||
-        statewideGridTimeline[0] ||
-        null;
-      if (!frame) {
+        ) || null;
+      if (!frame || !gridFrame) {
         timeReadout.textContent = `T+${minute}m`;
+        weatherOverlayGroup.clearLayers();
+        cloudLayerGroup.clearLayers();
+        inferredHazardGroup.clearLayers();
+        weatherProbeReadout.textContent = "Weather Probe · Loading conditions";
+        weatherPointReadout.textContent = "Weather Point · Loading conditions";
+        stepSummary.textContent = `Loading weather for T+${minute}m.`;
+        updateQuickStatus({ minute });
         return;
       }
 
@@ -2390,82 +2503,17 @@
       inferredHazardGroup.clearLayers();
 
       if (showCorridorToggle.checked) {
-        for (const region of gridFrame?.gridCells || frame?.regional || []) {
-          const color =
-            region.status === "RED"
-              ? "#dc2626"
-              : region.status === "YELLOW"
-                ? "#d97706"
-                : "#16a34a";
-          const half = Number(region.halfSpacing) || 0.09;
-          L.polygon([
-            [region.lat - half, region.lon - half],
-            [region.lat - half, region.lon + half],
-            [region.lat + half, region.lon + half],
-            [region.lat + half, region.lon - half],
-          ], {
-            pane: "gridPane",
-            color,
-            weight: 0,
-            opacity: 0,
-            fillColor: color,
-            fillOpacity:
-              region.status === "RED"
-                ? 0.34
-                : region.status === "YELLOW"
-                  ? 0.28
-                  : 0.18,
-            interactive: true,
-          })
-            .addTo(weatherOverlayGroup)
-            .bindTooltip(
-              `${region.status} · ${region.flightCategory} · ${region.coverage}${region.ceilingFt !== null ? ` · ${region.ceilingFt} ft` : ""}${region.convective ? " · Convective" : ""}`,
-              { sticky: true }
-            );
-        }
+        renderRiskGrid(
+          gridFrame?.gridCells || frame?.regional || [],
+          weatherOverlayGroup
+        );
       }
 
       if (showCloudToggle.checked) {
-        for (const sheet of gridFrame?.cloudCells || []) {
-          const half = Number(sheet.halfSpacing) || 0.09;
-          const cloudStyle =
-            sheet.baseBand === "low"
-              ? {
-                  fillColor: "#64748b",
-                  fillOpacity: sheet.relation === "below-cruise" ? 0.72 : 0.58,
-                  label: "LOW",
-                }
-              : sheet.baseBand === "mid"
-                ? {
-                    fillColor: "#60a5fa",
-                    fillOpacity: sheet.relation === "below-cruise" ? 0.68 : 0.52,
-                    label: "MID",
-                  }
-                : {
-                    fillColor: "#c4b5fd",
-                    fillOpacity: sheet.relation === "above-cruise" ? 0.64 : 0.48,
-                    label: "HIGH",
-                  };
-          L.polygon([
-            [sheet.lat - half, sheet.lon - half],
-            [sheet.lat - half, sheet.lon + half],
-            [sheet.lat + half, sheet.lon + half],
-            [sheet.lat + half, sheet.lon - half],
-          ], {
-            pane: "cloudPane",
-            color: cloudStyle.fillColor,
-            weight: 1,
-            opacity: 0.55,
-            fillColor: cloudStyle.fillColor,
-            fillOpacity: cloudStyle.fillOpacity,
-            interactive: false,
-          })
-            .addTo(cloudLayerGroup)
-            .bindTooltip(
-              `${cloudStyle.label} CLOUD · Base ${sheet.ceilingFt} ft · Top ${sheet.cloudTopFt} ft · ${sheet.relation}`,
-              { sticky: true }
-            );
-        }
+        renderCloudGrid(
+          gridFrame?.cloudCells || [],
+          cloudLayerGroup
+        );
       }
 
       const cloudSheets = gridFrame?.cloudCells || [];
@@ -2497,25 +2545,29 @@
             Math.max(largest, Number(region.riskScore) || 0),
           0
         );
+      const corridorCell = (gridFrame?.gridCells || []).reduce(
+        (closest, cell) =>
+          !closest || distanceNmBetween(frame.corridor.aircraft_position, cell) <
+            distanceNmBetween(frame.corridor.aircraft_position, closest)
+            ? cell : closest,
+        null
+      );
       updateQuickStatus({
         minute,
-        currentRisk:
-          frame.corridor.status === "RED"
-            ? 70
-            : frame.corridor.status === "YELLOW"
-              ? 35
-              : 34,
+        currentRisk: corridorCell?.riskScore ?? null,
         peakRisk,
       });
       stepSummary.innerHTML =
         `<strong>Florida Weather · T+${minute}m</strong> · Corridor: ` +
-        `Current Risk (T+${minute}m): <strong>${frame.corridor.status === "RED" ? 70 : frame.corridor.status === "YELLOW" ? 35 : 34}/100</strong> · ` +
-        `Lookahead Peak (next 15 min): <strong>${peakRisk}/100</strong> · ` +
-        `<strong>${frame.corridor.status}</strong> · ` +
-        `${frame.corridor.status === "RED" || frame.corridor.status === "YELLOW" ? `<span>${primaryRiskWhy(frame.corridor)}</span> · ` : ""}` +
+        `Current Risk (T+${minute}m): <strong>${corridorCell?.riskScore ?? "—"}/100</strong> · ` +
+        `Statewide Peak (current frame): <strong>${peakRisk}/100</strong> · ` +
+        `<strong>${corridorCell?.status ?? "Unavailable"}</strong> · ` +
+        `Station conditions: ${frame.corridor.nearest_station || "unknown"} · ` +
         `${frame.corridor.flightCategory} · ${frame.corridor.coverage}` +
         `${frame.corridor.ceilingFt !== null ? ` · Ceiling ${frame.corridor.ceilingFt} ft` : ""}` +
         `${frame.corridor.visibilitySm !== null ? ` · Visibility ${frame.corridor.visibilitySm} SM` : ""}`;
+      renderInferredHazardZones();
+      renderWeatherOverlays();
     }
     weatherModeBtn.addEventListener("click", () => setWorkspaceMode("weather"));
     flightModeBtn.addEventListener("click", () => setWorkspaceMode("flight"));
@@ -2533,6 +2585,11 @@
       loadStatewideWeather();
     });
     cruiseAltitudeProfile.addEventListener("change", () => {
+      stopPlayback();
+      statewideGridTimeline = [];
+      if (currentWorkspaceMode === "flight") {
+        if (lastAssessment) form.requestSubmit();
+      }
       loadStatewideWeather();
     });
 
@@ -2849,7 +2906,8 @@
           return null;
         }
 
-        const headwindKt = Number.isFinite(Number(headwindOverride))
+        const headwindKt = headwindOverride !== null && headwindOverride !== undefined &&
+          Number.isFinite(Number(headwindOverride))
           ? Number(headwindOverride)
           : Number(baseEntry.risk?.metrics?.headwind_kt) || 0;
         const effectiveGroundspeed = Math.max(cruiseSpeedKt - headwindKt, 15);
@@ -3623,18 +3681,23 @@
 
       if (hitting.length === 0) {
         // Clear of localized cells: keep baseline/zone unless previously had no localized event
-        const wasEventDriven = String(baseEntry.weather_source || "").startsWith("event:");
+        const wasEventDriven = String(baseEntry.weather_source || "").startsWith("event:") &&
+          weatherEvents.some((event) =>
+            baseEntry.active_event_ids?.includes(event.id) ||
+            baseEntry.intersecting_event_id === event.id
+          );
         if (!wasEventDriven) {
+          const inferredEvent = String(baseEntry.weather_source || "").startsWith("event:");
           return includeAddedTimeBattery({
             ...baseEntry,
             aircraft_position: pos,
-            intersecting_event_id: null,
-            active_event_ids: [],
-            active_event_conditions: [],
+            intersecting_event_id: inferredEvent ? baseEntry.intersecting_event_id : null,
+            active_event_ids: inferredEvent ? baseEntry.active_event_ids : [],
+            active_event_conditions: inferredEvent ? baseEntry.active_event_conditions : [],
             risk: {
               ...baseEntry.risk,
-              event_entry_prompt: false,
-              event_entry_event_ids: [],
+              event_entry_prompt: inferredEvent && baseEntry.risk.event_entry_prompt,
+              event_entry_event_ids: inferredEvent ? baseEntry.risk.event_entry_event_ids : [],
             },
           }, baseEntry.risk?.score);
         }
@@ -3644,17 +3707,13 @@
           intersecting_event_id: null,
           active_event_ids: [],
           active_event_conditions: [],
-          weather_source: "clear-after-event",
+          weather_source: baseEntry.baseline_weather_source || "baseline unavailable",
           risk: {
-            ...baseEntry.risk,
-            score: 0,
-            status: "GO",
-            action: "Cleared storm cell; nominal corridor conditions along chosen track.",
-            triggers: [],
+            ...(baseEntry.baseline_risk || baseEntry.risk),
             event_entry_prompt: false,
             event_entry_event_ids: [],
           },
-        }, 0);
+        }, baseEntry.baseline_risk?.score ?? baseEntry.risk.score);
       }
 
       hitting.sort((a, b) => b.intensity - a.intensity);
@@ -3694,48 +3753,24 @@
         );
       }
 
-      let score = 0;
-      const dynamicTriggers = [];
-      if (gustKt >= Number(aircraft?.max_gust_kt)) {
-        score += 45;
-        dynamicTriggers.push("GUST_EXCEEDS_LIMIT");
-      } else if (gustKt >= Number(aircraft?.max_gust_kt) * 0.8) {
-        score += 20;
-        dynamicTriggers.push("GUST_CAUTION");
-      }
-      if (crosswindKt >= Number(aircraft?.max_crosswind_kt)) {
-        score += 35;
-        dynamicTriggers.push("CROSSWIND_EXCEEDS_LIMIT");
-      }
-      const ifrCertified = Boolean(aircraft?.ifr_certified);
-      if (
-        visibility < (ifrCertified ? 1 : 3) ||
-        ceiling < (ifrCertified ? 500 : 1000)
-      ) {
-        score += 35;
-        dynamicTriggers.push("BELOW_WEATHER_MINIMUMS");
-      }
-      if (ceiling <= cruiseAltitudeFt) {
-        score += ifrCertified ? 45 : 70;
-        dynamicTriggers.push(
-          `CLOUD_BASE_PENETRATION (${ceiling}ft <= ${cruiseAltitudeFt}ft cruise)`
-        );
-      } else if (ceiling <= cruiseAltitudeFt + 500) {
-        score += 35;
-        dynamicTriggers.push(
-          `CLOUD_CLEARANCE_CAUTION (${ceiling}ft within 500ft of ${cruiseAltitudeFt}ft cruise)`
-        );
-      }
       const wxString =
         radialFactor < 0.45 ? "" : presetWeather.wx;
-      if (
-        wxString.includes("TS") ||
-        wxString.includes("SQ") ||
-        wxString.includes("GR")
-      ) {
-        score += Math.round(50 * primary.intensity);
-        dynamicTriggers.push("CONVECTIVE_HAZARD");
-      }
+      const altitudeRisk = evaluateAltitudeWeatherRisk({
+        aircraft,
+        cruiseAltitudeFt,
+        gustKt,
+        crosswindKt,
+        visibilitySm: visibility,
+        ceilingFt: ceiling,
+        convective:
+          wxString.includes("TS") ||
+          wxString.includes("SQ") ||
+          wxString.includes("GR"),
+        convectiveIntensity: primary.intensity,
+      });
+      let score = altitudeRisk.score;
+      let status = altitudeRisk.status;
+      const dynamicTriggers = [...altitudeRisk.triggers];
       const effectiveGroundspeed = Math.max(
         Number(aircraft?.cruise_speed_kt) - headwindKt,
         15
@@ -3773,20 +3808,29 @@
             100) /
             rangeNm;
         if (dynamicArrivalBatteryPct < reservePct) {
-          score += 50;
-          dynamicTriggers.push("BATTERY_RESERVE_BREACH");
+          const reserveRisk = evaluateAltitudeWeatherRisk({
+            aircraft,
+            cruiseAltitudeFt,
+            gustKt,
+            crosswindKt,
+            visibilitySm: visibility,
+            ceilingFt: ceiling,
+            convective:
+              wxString.includes("TS") ||
+              wxString.includes("SQ") ||
+              wxString.includes("GR"),
+            convectiveIntensity: primary.intensity,
+            reserveBreached: true,
+          });
+          score = reserveRisk.score;
+          status = reserveRisk.status;
+          dynamicTriggers.splice(
+            0,
+            dynamicTriggers.length,
+            ...reserveRisk.triggers
+          );
         }
       }
-      score = Math.min(score, 100);
-
-      const status =
-        score <= 30
-          ? "GO"
-          : score <= 60
-          ? "CAUTION"
-          : score <= 80
-          ? "REROUTE / DIVERT"
-          : "NO-GO / HOLD";
       const eventIds = hitting.map((h) => h.ev.id);
       const scoreEventAtPosition = (event, snapshot, distanceNm, headingDeg) => {
         const preset =
@@ -3821,31 +3865,19 @@
           ceiling = Math.min(10000, ceiling + (1 - radial) * 2000);
         }
         const wx = radial < 0.45 ? "" : preset.wx;
-        let eventScore = 0;
-        if (gust >= Number(aircraft?.max_gust_kt)) eventScore += 45;
-        else if (gust >= Number(aircraft?.max_gust_kt) * 0.8) {
-          eventScore += 20;
-        }
-        if (crosswind >= Number(aircraft?.max_crosswind_kt)) eventScore += 35;
-        if (
-          visibility < (ifrCertified ? 1 : 3) ||
-          ceiling < (ifrCertified ? 500 : 1000)
-        ) {
-          eventScore += 35;
-        }
-        if (ceiling <= cruiseAltitudeFt) {
-          eventScore += ifrCertified ? 45 : 70;
-        } else if (ceiling <= cruiseAltitudeFt + 500) {
-          eventScore += 35;
-        }
-        if (
-          wx.includes("TS") ||
-          wx.includes("SQ") ||
-          wx.includes("GR")
-        ) {
-          eventScore += Math.round(50 * intensity);
-        }
-        return Math.min(100, eventScore);
+        return evaluateAltitudeWeatherRisk({
+          aircraft,
+          cruiseAltitudeFt,
+          gustKt: gust,
+          crosswindKt: crosswind,
+          visibilitySm: visibility,
+          ceilingFt: ceiling,
+          convective:
+            wx.includes("TS") ||
+            wx.includes("SQ") ||
+            wx.includes("GR"),
+          convectiveIntensity: intensity,
+        }).score;
       };
       const continueThroughCurrentCells = (() => {
         if (
@@ -3995,8 +4027,6 @@
       { passive: false }
     );
     function setupSlidingDrawers() {
-      const workspaceSwitcher =
-        document.querySelector(".workspace-switcher");
       const leftDrawer = document.createElement("aside");
       leftDrawer.id = "weatherDrawer";
       leftDrawer.className = "side-drawer left-drawer";
@@ -4054,6 +4084,8 @@
           document.querySelector(".leaflet-control-zoom");
         const statBubble =
           document.getElementById("weatherProbeReadout");
+        const layerControls =
+          document.getElementById("layerControlsPanel");
         if (legendToggle) {
           legendToggle.style.left =
             `${leftOpen ? leftWidth + 15 : 15}px`;
@@ -4061,6 +4093,8 @@
         if (legendPanel) {
           legendPanel.style.left =
             `${leftOpen ? leftWidth + 15 : 15}px`;
+            legendPanel.style.maxWidth =
+              `${Math.max(0, stage.clientWidth - leftWidth - rightWidth - 30)}px`;
         }
         if (zoomControl) {
           zoomControl.style.position =
@@ -4072,12 +4106,20 @@
             `${leftOpen ? leftWidth + 15 : 15}px`;
         }
         if (statBubble) {
+          statBubble.style.maxWidth =
+            `${Math.max(0, Math.min(320, stage.clientWidth - leftWidth - rightWidth - 30))}px`;
           statBubble.style.top =
             "22px";
           statBubble.style.right =
             `${rightOpen ? rightWidth + 15 : 15}px`;
           statBubble.style.left =
             "auto";
+        }
+        if (layerControls) {
+          layerControls.style.left =
+            `${leftWidth + 15}px`;
+          layerControls.style.right =
+            `${rightWidth + 15}px`;
         }
       };
       window.updateMapAnchors =
@@ -4104,12 +4146,9 @@
         const element = document.getElementById(id);
         if (element) rightContent.append(element);
       }
-      if (layerControls && workspaceSwitcher) {
-        workspaceSwitcher.insertAdjacentElement(
-          "afterend",
-          layerControls
-        );
-        layerControls.classList.add("compact-top-layers");
+      if (layerControls && stage) {
+        stage.append(layerControls);
+        layerControls.classList.add("compact-map-layers");
       }
 
       const invalidate = () => {
@@ -4122,10 +4161,19 @@
         }
       };
       const setDrawer = (drawer, tab, open) => {
+        const otherDrawer = drawer === leftDrawer ? rightDrawer : leftDrawer;
+        const otherTab = drawer === leftDrawer ? rightTab : leftTab;
+        if (open && otherDrawer.classList.contains("open") &&
+            leftDrawer.offsetWidth + rightDrawer.offsetWidth + 180 > stage.clientWidth) {
+          otherDrawer.classList.remove("open");
+          otherTab.classList.remove("open");
+          otherTab.setAttribute("aria-expanded", "false");
+        }
         drawer.classList.toggle("open", open);
         tab.classList.toggle("open", open);
         tab.setAttribute("aria-expanded", open ? "true" : "false");
         window.updateMapAnchors?.();
+        window.nudgeFloatingControls?.();
         invalidate();
       };
       leftTab.addEventListener("click", () => {
@@ -4151,6 +4199,15 @@
           setDrawer(leftDrawer, leftTab, false);
           setDrawer(rightDrawer, rightTab, false);
         }
+      });
+      window.addEventListener("resize", () => {
+        if (leftDrawer.classList.contains("open") &&
+            rightDrawer.classList.contains("open") &&
+            leftDrawer.offsetWidth + rightDrawer.offsetWidth + 180 > stage.clientWidth) {
+          setDrawer(rightDrawer, rightTab, false);
+        }
+        updateMapAnchors();
+        window.nudgeFloatingControls?.();
       });
       window.setTimeout(invalidate, 120);
     }
@@ -4200,20 +4257,20 @@
           const mapTop =
             mapRect.top - stageRect.top;
           const safeLeft =
-            mapLeft + leftOpen + 12;
+            mapLeft + leftOpen + 15;
           const safeRight =
             mapLeft +
             mapRect.width -
             rightOpen -
             bubbleWidth -
-            12;
+            15;
           const safeTop =
             mapTop + 22;
           const safeBottom =
             mapTop +
             mapRect.height -
             bubbleHeight -
-            12;
+            15;
           return {
             x: clamp(safeRight, safeLeft, safeRight),
             y: clamp(safeTop, safeTop, safeBottom),
@@ -4230,17 +4287,17 @@
         const zoomHeight =
           zoomControl?.offsetHeight || 62;
         const safeLeft =
-          openDrawerWidth(leftDrawer) + 12;
+          openDrawerWidth(leftDrawer) + 15;
         const safeRight =
           mapElement.clientWidth -
           openDrawerWidth(rightDrawer) -
           zoomWidth -
-          12;
-        const safeTop = 22;
+          15;
+        const safeTop = 65;
         const safeBottom =
           mapElement.clientHeight -
           zoomHeight -
-          12;
+          15;
         return {
           x: clamp(safeLeft, safeLeft, safeRight),
           y: clamp(safeTop, safeTop, safeBottom),
@@ -4323,6 +4380,7 @@
           kind === "zoom"
         );
         element.addEventListener("pointerdown", (event) => {
+          if (kind === "zoom" && event.target.closest("a, button")) return;
           state.dragging = false;
           state.moved = false;
           state.startX = state.x;
@@ -4481,6 +4539,7 @@
       );
     }
     window.updateMapAnchors?.();
+    setupFloatingControlPhysics();
     map.createPane("aircraftPane");
     map.getPane("aircraftPane").style.zIndex = "650";
     map.createPane("routePane");
@@ -4490,12 +4549,22 @@
     map.createPane("cloudPane");
     map.getPane("cloudPane").style.zIndex = "400";
     map.getPane("cloudPane").style.pointerEvents = "none";
+    map.createPane("hazardPane");
+    map.getPane("hazardPane").style.zIndex = "425";
     map.createPane("gridPane");
     map.getPane("gridPane").style.zIndex = "300";
     map.getPane("gridPane").style.pointerEvents = "none";
     map.createPane("corridorPane");
     map.getPane("corridorPane").style.zIndex = "350";
     map.getPane("corridorPane").style.pointerEvents = "none";
+    const gridCanvasRenderer = L.canvas({
+      pane: "gridPane",
+      padding: 0.2,
+    });
+    const cloudCanvasRenderer = L.canvas({
+      pane: "cloudPane",
+      padding: 0.2,
+    });
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
       attribution: "&copy; OpenStreetMap contributors",
@@ -4606,6 +4675,7 @@
     });
 
     map.on("click", (event) => {
+      if (pickMode) return;
       if (
         currentWorkspaceMode === "weather" &&
         isInsideFloridaProbeArea(event.latlng)
@@ -4643,9 +4713,90 @@
       .bindTooltip("Aircraft (T+0m)", { direction: "top" });
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
+    const placedWeatherGroup = L.layerGroup().addTo(map);
     const inferredHazardGroup = L.layerGroup().addTo(map);
     const cloudLayerGroup = L.layerGroup().addTo(map);
     const corridorOverlayGroup = L.layerGroup().addTo(map);
+
+    function aggregateCellPolygons(cells, groupBy) {
+      const polygonsByGroup = new Map();
+      for (const cell of cells || []) {
+        const key = groupBy(cell);
+        if (!key) continue;
+        const half = Number(cell.halfSpacing) || GRID_SPACING_DEG / 2;
+        const polygon = [
+          [cell.lat - half, cell.lon - half],
+          [cell.lat - half, cell.lon + half],
+          [cell.lat + half, cell.lon + half],
+          [cell.lat + half, cell.lon - half],
+        ];
+        const polygons = polygonsByGroup.get(key) || [];
+        polygons.push(polygon);
+        polygonsByGroup.set(key, polygons);
+      }
+      return polygonsByGroup;
+    }
+
+    function renderRiskGrid(cells, targetGroup) {
+      const groups = aggregateCellPolygons(
+        cells,
+        (region) => region.status
+      );
+      for (const [status, polygons] of groups) {
+        const color =
+          status === "RED"
+            ? "#dc2626"
+            : status === "YELLOW"
+              ? "#d97706"
+              : "#16a34a";
+        L.polygon(polygons, {
+          pane: "gridPane",
+          renderer: gridCanvasRenderer,
+          stroke: false,
+          fillColor: color,
+          fillOpacity:
+            status === "RED"
+              ? 0.34
+              : status === "YELLOW"
+                ? 0.28
+                : 0.18,
+          interactive: false,
+        }).addTo(targetGroup);
+      }
+    }
+
+    function renderCloudGrid(cells, targetGroup) {
+      const groups = aggregateCellPolygons(
+        cells,
+        (sheet) => `${sheet.baseBand || "high"}:${sheet.relation || ""}`
+      );
+      for (const [key, polygons] of groups) {
+        const [baseBand, relation] = key.split(":");
+        const cloudStyle =
+          baseBand === "low"
+            ? {
+                fillColor: "#64748b",
+                fillOpacity: relation === "below-cruise" ? 0.72 : 0.58,
+              }
+            : baseBand === "mid"
+              ? {
+                  fillColor: "#60a5fa",
+                  fillOpacity: relation === "below-cruise" ? 0.68 : 0.52,
+                }
+              : {
+                  fillColor: "#c4b5fd",
+                  fillOpacity: relation === "above-cruise" ? 0.64 : 0.48,
+                };
+        L.polygon(polygons, {
+          pane: "cloudPane",
+          renderer: cloudCanvasRenderer,
+          stroke: false,
+          fillColor: cloudStyle.fillColor,
+          fillOpacity: cloudStyle.fillOpacity,
+          interactive: false,
+        }).addTo(targetGroup);
+      }
+    }
 
     showAirportsToggle.addEventListener("change", () => {
       if (showAirportsToggle.checked) {
@@ -4657,8 +4808,10 @@
     showWeatherToggle.addEventListener("change", () => {
       if (showWeatherToggle.checked) {
         if (!map.hasLayer(inferredHazardGroup)) inferredHazardGroup.addTo(map);
+        if (!map.hasLayer(placedWeatherGroup)) placedWeatherGroup.addTo(map);
       } else {
         if (map.hasLayer(inferredHazardGroup)) map.removeLayer(inferredHazardGroup);
+        if (map.hasLayer(placedWeatherGroup)) map.removeLayer(placedWeatherGroup);
       }
       if (currentWorkspaceMode === "weather") {
         renderStatewideMinute(currentSimMinute);
@@ -4679,6 +4832,7 @@
     showCorridorToggle.addEventListener("change", () => {
       if (showCorridorToggle.checked) {
         if (!map.hasLayer(weatherOverlayGroup)) weatherOverlayGroup.addTo(map);
+        if (!map.hasLayer(corridorOverlayGroup)) corridorOverlayGroup.addTo(map);
         if (currentWorkspaceMode === "weather") {
           renderStatewideMinute(currentSimMinute);
         } else {
@@ -4773,6 +4927,7 @@
       timeSlider.max = effectiveTotalMinutes;
       stopPlayback();
       pendingPrompt = null;
+      pausedForPrompt = false;
       decidedTriggersByMinute.clear();
       activeDecisionTriggerKey = null;
       playbackMinuteHistory = [];
@@ -4839,6 +4994,9 @@
         .forEach((button) => {
           button.addEventListener("click", () => {
             stopPlayback();
+            pendingPrompt = null;
+            pausedForPrompt = false;
+            previousFlightEntrySnapshot = null;
             currentSimMinute =
               Number(button.getAttribute("data-jump-minute")) || 0;
             timeSlider.value = currentSimMinute;
@@ -4864,6 +5022,7 @@
       if (!lastAssessment?.simulation?.timeline?.length) return;
       stopPlayback();
       pendingPrompt = null;
+      pausedForPrompt = false;
       activeDecisionTriggerKey = null;
       activeManeuverPlan = null;
       previousFlightEntrySnapshot = null;
@@ -4895,6 +5054,9 @@
         null;
       if (!previous) return;
       stopPlayback();
+      pendingPrompt = null;
+      pausedForPrompt = false;
+      previousFlightEntrySnapshot = null;
       currentSimMinute = previous.minute;
       timeSlider.value = currentSimMinute;
       updateAircraftMarkerAtTime(currentSimMinute, false);
@@ -4908,12 +5070,16 @@
           stopPlayback();
           return;
         }
-        playTimerId = setTimeout(() => {
+        playTimerId = setTimeout(async () => {
           if (!isPlaying) return;
+          if (statewideWeatherLoading) {
+            scheduleNextPlayStep();
+            return;
+          }
           currentSimMinute = Math.min(maxMin, currentSimMinute + 1);
           timeSlider.value = currentSimMinute;
           renderStatewideMinute(currentSimMinute);
-          loadStatewideWeather();
+          await loadStatewideWeather();
           if (isPlaying) scheduleNextPlayStep();
         }, Math.max(25, Math.round(100 / (Number(weatherPlaybackSpeed?.value) || 1))));
         return;
@@ -4921,7 +5087,6 @@
       if (
         !isPlaying ||
         pausedForPrompt ||
-        (pendingPrompt && pauseOnDecisionCheck.checked) ||
         !Array.isArray(lastAssessment?.simulation?.timeline)
       ) {
         return;
@@ -4942,8 +5107,7 @@
       playTimerId = setTimeout(() => {
         if (
           !isPlaying ||
-          pausedForPrompt ||
-          (pendingPrompt && pauseOnDecisionCheck.checked)
+          pausedForPrompt
         ) return;
         const previousMinute = currentSimMinute;
         currentSimMinute = Math.min(maxMin, currentSimMinute + step);
@@ -4952,7 +5116,7 @@
         }
         timeSlider.value = currentSimMinute;
         updateAircraftMarkerAtTime(currentSimMinute, true);
-        if ((!pendingPrompt || !pauseOnDecisionCheck.checked) && isPlaying) {
+        if (!pausedForPrompt && isPlaying) {
           scheduleNextPlayStep();
         }
       }, delayMs);
@@ -4978,10 +5142,12 @@
       if (isPlaying) {
         stopPlayback();
       } else {
-        if (pendingPrompt && pauseOnDecisionCheck.checked) {
+        if (pausedForPrompt && pendingPrompt && pauseOnDecisionCheck.checked) {
           stopPlayback();
           return;
         }
+        pendingPrompt = null;
+        pausedForPrompt = false;
         const maxMin = Number(timeSlider.max) || 0;
         if (currentSimMinute >= maxMin) {
           resetBranchedFlightState();
@@ -4998,8 +5164,13 @@
     });
 
     pauseOnDecisionCheck.addEventListener("change", () => {
+      if (!pauseOnDecisionCheck.checked) {
+        pausedForPrompt = false;
+        pendingPrompt = null;
+      }
       if (pauseOnDecisionCheck.checked && pendingPrompt && isPlaying) {
         stopPlayback();
+        pausedForPrompt = true;
       }
     });
 
@@ -5049,6 +5220,7 @@
           (s) => s.time_minute === currentSimMinute
         )?.active_zone_code || stationSelect.value;
       refreshLiveZonesVisuals(activeZone);
+      loadStatewideWeather();
     });
     stationSelect.addEventListener("change", () => {
       refreshLiveZonesVisuals(stationSelect.value);
@@ -5616,12 +5788,20 @@
     }
 
     function renderWeatherOverlays() {
-      weatherOverlayGroup.clearLayers();
+      placedWeatherGroup.clearLayers();
 
       weatherEvents.forEach((ev) => {
+        const hazard = annotateHazardAltitude({
+          hazardType: ["medium", "large"].includes(ev.presetKey) ? "convective" : "modeled-weather",
+          sources: ["user-placed", ev.presetKey],
+        }, cruiseAltitudeProfile.value);
         const palette = EVENT_COLORS[ev.presetKey] || EVENT_COLORS.medium;
         const snap = getEventSnapshotAtMinute(ev, currentSimMinute);
         const opacityScale = snap.expired ? 0.14 : snap.active ? 0.34 : 0.22;
+        const detail =
+          `${ev.id} (${ev.presetKey}, ${ev.strengthProfile}) · R=${snap.radiusNm.toFixed(1)} NM · ` +
+          `${snap.expired ? "Expired" : `${snap.remainingMinutes}m left`}<br>` +
+          `Why: ${hazard.hazardReason}<br>At your altitude: ${hazard.altitudeRelevance}`;
 
         const sweptCoords = buildSweptPolygonCoords(
           { lat: ev.lat, lon: ev.lon },
@@ -5638,11 +5818,9 @@
           fillColor: palette.fill,
           fillOpacity: opacityScale * 0.65,
         })
-          .addTo(weatherOverlayGroup)
+          .addTo(placedWeatherGroup)
           .bindTooltip(
-            `${ev.id} (${ev.presetKey}, ${ev.strengthProfile}) · R=${snap.radiusNm.toFixed(
-              1
-            )} NM · ${snap.expired ? "Expired" : `${snap.remainingMinutes}m left`}`,
+            detail,
             { sticky: true }
           );
 
@@ -5652,7 +5830,7 @@
             [snap.endPos.lat, snap.endPos.lon],
           ],
           { color: palette.stroke, weight: 2 }
-        ).addTo(weatherOverlayGroup);
+        ).addTo(placedWeatherGroup);
 
         const eventOpacity = snap.expired ? 0.05 : snap.active ? 0.28 : 0.12;
         if (ev.strengthProfile === "epicenter") {
@@ -5678,7 +5856,7 @@
               fillColor: bandColor,
               fillOpacity: eventOpacity,
               interactive: false,
-            }).addTo(weatherOverlayGroup);
+            }).addTo(placedWeatherGroup);
           }
           L.circle([snap.currentPos.lat, snap.currentPos.lon], {
             radius: snap.radiusNm * 1852,
@@ -5687,11 +5865,9 @@
             fillOpacity: 0,
             interactive: true,
           })
-            .addTo(weatherOverlayGroup)
+            .addTo(placedWeatherGroup)
             .bindTooltip(
-              `${ev.id} intensity fades outward from its epicenter · R=${snap.radiusNm.toFixed(
-                1
-              )} NM`,
+              detail,
               { sticky: true }
             );
         } else {
@@ -5701,7 +5877,7 @@
             weight: snap.active ? 2.5 : 1.5,
             fillColor: palette.fill,
             fillOpacity: eventOpacity,
-          }).addTo(weatherOverlayGroup);
+          }).addTo(placedWeatherGroup).bindTooltip(detail, { sticky: true });
         }
 
         L.circleMarker([ev.lat, ev.lon], {
@@ -5710,7 +5886,7 @@
           fillColor: palette.fill,
           fillOpacity: 1,
           weight: 2,
-        }).addTo(weatherOverlayGroup);
+        }).addTo(placedWeatherGroup);
 
         const handle = L.circleMarker([snap.endPos.lat, snap.endPos.lon], {
           radius: 6,
@@ -5718,7 +5894,7 @@
           fillColor: "#ffffff",
           fillOpacity: 1,
           weight: 2.5,
-        }).addTo(weatherOverlayGroup);
+        }).addTo(placedWeatherGroup);
 
         handle.on("mousedown", (e) => {
           L.DomEvent.stopPropagation(e);
@@ -5747,6 +5923,7 @@
             map.off("mousemove", onMove);
             map.off("mouseup", onUp);
             map.dragging.enable();
+            if (currentWorkspaceMode === "weather") loadStatewideWeather();
           };
 
           map.on("mousemove", onMove);
@@ -5941,11 +6118,9 @@
           Number(pendingPrompt?.entry?.risk?.score ?? 0)
         ),
         hazardIds: [
-          ...(
-            pendingPrompt?.entry?.active_event_ids ||
-            pendingPrompt?.entry?.risk?.event_entry_event_ids ||
-            []
-          ),
+          ...(pendingPrompt?.entry?.active_event_ids || []),
+          ...(pendingPrompt?.entry?.risk?.event_entry_event_ids || []),
+          ...(pendingPrompt?.entry?.risk?.preemptive_event_ids || []),
         ].filter((id, index, list) => id && list.indexOf(id) === index),
       };
 
@@ -6127,7 +6302,7 @@
       const eventKey = eventEntryPrompt
         ? `ENTRY_${[...eventEntryEventIds].sort().join("+")}`
         : preemptiveSkirtAvailable
-        ? `FORECAST_${[...entry.risk.preemptive_event_ids].sort().join("+")}`
+        ? `FORECAST_${[...(entry.risk.preemptive_event_ids || [])].sort().join("+")}`
         : Array.isArray(entry.active_event_ids) && entry.active_event_ids.length > 0
           ? [...entry.active_event_ids].sort().join("+")
           : entry.intersecting_event_id ||
@@ -6144,138 +6319,16 @@
         : "CAUTION";
       const triggerKey = `${eventKey}:${statusBand}`;
       const hasPilotOptions = options.length > 0;
-      const reservePct = Number(
-        lastAssessment?.aircraft?.min_reserve_pct
-      );
-      const arrivalBattery = Number(
-        entry.risk?.metrics?.arrival_battery_pct
-      );
-      const reserveBreached =
-        Number.isFinite(arrivalBattery) &&
-        Number.isFinite(reservePct) &&
-        arrivalBattery < reservePct;
-      const statusText = String(entry.risk.status || "").toUpperCase();
-      const triggerText = Array.isArray(entry.risk.triggers)
-        ? entry.risk.triggers.join(" ").toUpperCase()
-        : "";
-      const hardStop =
-        statusText.includes("HOLD") ||
-        statusText.includes("SAFE DEFAULT") ||
-        triggerText.includes("STALE") ||
-        triggerText.includes("MISSING_TELEMETRY") ||
-        triggerText.includes("RESERVE_BREACH") ||
-        triggerText.includes("GUST_EXCEEDS_LIMIT") ||
-        triggerText.includes("CROSSWIND_EXCEEDS_LIMIT") ||
-        reserveBreached;
       const currentScore = Number(entry.risk.score) || 0;
-      const currentTier = riskSeverityTierForClient(currentScore);
-      const previousScore =
-        previousFlightEntrySnapshot
-          ? Number(previousFlightEntrySnapshot.score) || 0
-          : null;
-      const previousTier =
-        previousScore !== null
-          ? riskSeverityTierForClient(previousScore)
-          : null;
-      const forecastExposure = Number(
-        entry.risk?.forecast_first_exposure_minute
-      );
-      const lookaheadHazard =
-        Number.isFinite(forecastExposure) &&
-        forecastExposure >= 5 &&
-        forecastExposure <= 15;
-      const currentHazards = new Set([
-        ...(
-          Array.isArray(entry.active_event_ids)
-            ? entry.active_event_ids
-            : []
-        ),
-        ...(
-          Array.isArray(entry.risk.event_entry_event_ids)
-            ? entry.risk.event_entry_event_ids
-            : []
-        ),
-        ...(entry.intersecting_event_id
-          ? [entry.intersecting_event_id]
-          : []),
-      ].filter(Boolean));
-      const previousHazards = new Set(
-        previousFlightEntrySnapshot?.hazardIds || []
-      );
-      const newHazard =
-        Array.from(currentHazards).some(
-          (hazardId) => !previousHazards.has(hazardId)
-        );
-
-      let shouldPrompt = false;
-      let promptReason = "unchanged";
-      if (activeManeuverPlan) {
-        const activeTier = activeManeuverPlan.initialTier;
-        const activeHazards = new Set(activeManeuverPlan.hazardIds || []);
-        const newlyThreatenedHazard =
-          Array.from(currentHazards).some(
-            (hazardId) => !activeHazards.has(hazardId)
-          );
-        shouldPrompt =
-          hardStop ||
-          newlyThreatenedHazard ||
-          lookaheadHazard ||
-          currentScore >= activeManeuverPlan.initialScore + 10 ||
-          (["reroute", "hard"].includes(currentTier) &&
-            ["go", "caution"].includes(activeTier));
-        promptReason =
-          hardStop
-            ? "hard-stop"
-            : reserveBreached
-              ? "reserve-breach"
-              : newlyThreatenedHazard
-                ? "new-hazard"
-                : lookaheadHazard
-                  ? "lookahead-hazard"
-                  : currentScore >= activeManeuverPlan.initialScore + 10
-                    ? "risk-worsened"
-                    : "unchanged-or-improving";
-      } else {
-        const crossedHigherTier =
-          previousTier !== null &&
-          ["caution", "reroute", "hard"].indexOf(currentTier) >
-            ["caution", "reroute", "hard"].indexOf(previousTier);
-        const meaningfulDelta =
-          previousScore !== null &&
-          currentScore - previousScore >= 10;
-        const thresholdCrossing =
-          previousScore !== null &&
-          previousScore < threshold &&
-          currentScore >= threshold;
-        shouldPrompt =
-          hasPilotOptions &&
-          (hardStop ||
-            crossedHigherTier ||
-            meaningfulDelta ||
-            thresholdCrossing ||
-            newHazard ||
-            lookaheadHazard ||
-            preemptiveSkirtAvailable ||
-            eventEntryPrompt);
-        promptReason =
-          hardStop
-            ? "hard-stop"
-            : crossedHigherTier
-              ? "severity-tier-change"
-              : meaningfulDelta
-                ? "risk-step-change"
-                : thresholdCrossing
-                  ? "threshold-crossing"
-                  : newHazard
-                    ? "new-hazard"
-                    : lookaheadHazard
-                      ? "lookahead-hazard"
-                      : preemptiveSkirtAvailable
-                        ? "preemptive-hazard"
-                        : eventEntryPrompt
-                          ? "event-entry"
-                          : "unchanged";
-      }
+      const promptDecision = evaluatePlaybackPrompt({
+        entry,
+        previous: previousFlightEntrySnapshot,
+        activeManeuver: activeManeuverPlan,
+        threshold,
+        reservePct: lastAssessment?.aircraft?.min_reserve_pct,
+      });
+      const shouldPrompt = hasPilotOptions && promptDecision.shouldPrompt;
+      const promptReason = promptDecision.reason;
 
       if (holdReassessmentMinute !== null &&
           entry.time_minute >= holdReassessmentMinute) {
@@ -6316,6 +6369,7 @@
         }
       } else {
         clearPendingPrompt();
+        pausedForPrompt = false;
         activeDecisionTriggerKey = null;
       }
 
@@ -6325,7 +6379,8 @@
       previousFlightEntrySnapshot = {
         score: currentScore,
         status: entry.risk.status,
-        hazardIds: Array.from(currentHazards),
+        hazardIds: promptDecision.hazardIds,
+        forecastIds: promptDecision.forecastIds,
       };
       const optimalId = entry.risk.optimal_decision?.id || null;
       const buttonsHtml = options
@@ -6381,16 +6436,16 @@
         decisionPromptPanel.innerHTML = "";
       } else {
         const heading = isPrompt
-          ? eventEntryPrompt
+          ? promptReason === "event-entry"
             ? `Weather Cell Entry at T+${entry.time_minute}m — ${eventEntryEventIds.join(" + ")}`
-            : preemptiveSkirtAvailable
+            : promptReason === "preemptive-hazard"
             ? `Pre-emptive Skirt Opportunity at T+${entry.time_minute}m — Forecast peak ${entry.risk.forecast_peak_hazard_index}/100`
             : `Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})`
           : `Available Pilot Options — Risk ${entry.risk.score}/100 (${entry.risk.status})`;
-        const promptAction = eventEntryPrompt
+        const promptAction = isPrompt && promptReason === "event-entry"
           ? `The aircraft has entered modeled weather cell${eventEntryEventIds.length > 1 ? "s" : ""} ${eventEntryEventIds.join(" + ")}. Choose to continue if modeled risk stays below threshold, take a preemptive route, exit, skirt, hold, or divert. The entry prompt is independent of the current risk score. Model only—not flight guidance.`
-          : preemptiveSkirtAvailable
-          ? `Current risk is below the prompt threshold, but ${
+          : isPrompt && promptReason === "preemptive-hazard"
+          ? `A modeled route hazard is ahead: ${
               entry.risk.preemptive_event_ids.join(" + ")
             } is projected to affect the planned route in about ${
               entry.risk.forecast_first_exposure_minute
@@ -6434,7 +6489,9 @@
             `Ceiling ${formatValue(metrics.ceiling_ft, 0)} ft`,
             `Battery ${formatValue(metrics.current_battery_pct)}%`,
             `Current Risk (T+${entry.time_minute}m): ${formatValue(entry.risk.score, 0)}/100`,
-            `Lookahead Peak (next ${formatValue(entry.risk.forecast_lookahead_minutes ?? 15, 0)} min): ${formatValue(entry.risk.forecast_peak_hazard_index ?? entry.risk.score, 0)}/100`,
+            entry.risk.forecast_peak_hazard_index == null
+              ? "Lookahead Peak: unavailable for changed route"
+              : `Lookahead Peak (next ${formatValue(entry.risk.forecast_lookahead_minutes, 0)} min): ${formatValue(entry.risk.forecast_peak_hazard_index, 0)}/100`,
             `Threshold ${formatValue(threshold, 0)}/100`,
           ].join(" · ");
           conditionSummary.appendChild(conditionTitle);
@@ -6650,6 +6707,14 @@
         const evalEntry = {
           ...dynamicEntry,
           flown_nm: Number(flownDistanceNm.toFixed(1)),
+          risk: activeManeuverPlan ? {
+            ...dynamicEntry.risk,
+            forecast_peak_hazard_index: null,
+            forecast_lookahead_minutes: null,
+            forecast_first_exposure_minute: null,
+            preemptive_skirt_available: false,
+            preemptive_event_ids: [],
+          } : dynamicEntry.risk,
         };
 
         const options = evalEntry.risk.pilot_options || [];
@@ -6684,14 +6749,16 @@
         updateQuickStatus({
           minute: clampedMinute,
           currentRisk: evalEntry.risk.score,
-          peakRisk:
-            evalEntry.risk.forecast_peak_hazard_index ??
-            evalEntry.risk.score,
+          peakRisk: evalEntry.risk.forecast_peak_hazard_index ?? null,
         });
         timeReadout.textContent = `T+${clampedMinute}m / ${totalMin}m`;
         stepSummary.innerHTML =
           `<strong>T+${clampedMinute}m</strong> · Flown: <strong>${evalEntry.flown_nm} NM</strong> · ` +
-          `Status: <strong>${evalEntry.risk.status}</strong> (Current Risk T+${clampedMinute}m: <strong>${evalEntry.risk.score}/100</strong>; Lookahead Peak (next ${evalEntry.risk.forecast_lookahead_minutes ?? 15} min): <strong>${evalEntry.risk.forecast_peak_hazard_index ?? evalEntry.risk.score}/100</strong> · Threshold: ${sim.action_threshold} · Pace: ${(
+          `Status: <strong>${evalEntry.risk.status}</strong> (Current Risk T+${clampedMinute}m: <strong>${evalEntry.risk.score}/100</strong>; ` +
+          (evalEntry.risk.forecast_peak_hazard_index == null
+            ? "Lookahead Peak: <strong>unavailable for changed route</strong>"
+            : `Lookahead Peak (next ${evalEntry.risk.forecast_lookahead_minutes} min): <strong>${evalEntry.risk.forecast_peak_hazard_index}/100</strong>`) +
+          ` · Threshold: ${sim.action_threshold} · Pace: ${(
             paceMs / 1000
           ).toFixed(2)}s/step)` +
           addedText +
@@ -6726,14 +6793,10 @@
                   Number(b.projected_arrival_battery_pct ?? -1)
               )
               .at(-1) || null;
-        const cruiseAltitude =
-            Number(cruiseAltitudeProfile.value) || 1500;
-        const ceilingFt =
-            Number(telemetry.ceiling_ft);
-        const verticalMargin =
-            Number.isFinite(ceilingFt)
-              ? Math.round(ceilingFt - cruiseAltitude)
-              : null;
+        const ceilingFt = telemetry.ceiling_ft;
+        const verticalMargin = verticalClearanceFt(
+          ceilingFt, cruiseAltitudeProfile.value
+        );
         const effectiveWind =
             Number(
               telemetry.effective_wind_kt ??
@@ -6746,21 +6809,22 @@
                 telemetry.crosswind_kt ??
                 0
             );
-        const nearestNm =
-            Number(telemetry.nearest_cell_nm);
-        const etaMin =
-            Number(telemetry.eta_to_hazard_min);
+        const nearestNm = telemetry.nearest_cell_nm == null
+          ? null : Number(telemetry.nearest_cell_nm);
+        const etaMin = telemetry.eta_to_hazard_min == null
+          ? null : Number(telemetry.eta_to_hazard_min);
         const hazardSource =
             telemetry.active_hazard_source ||
             (String(evalEntry.weather_source || "").startsWith("event:")
-              ? "live"
+              ? (weatherEvents.some((event) => evalEntry.active_event_ids?.includes(event.id))
+                ? "user-placed" : "inferred-live")
               : evalEntry.weather_source ||
                 "baseline");
         flightTelemetryStrip.innerHTML =
             `<span title="${aviationGlossary.kt}">Effective Wind / Crosswind: <strong>${plainWind(effectiveWind)} / ${plainWind(effectiveCrosswind)}</strong></span>` +
-            `<span title="${aviationGlossary.Ceiling} ${aviationGlossary.Clearance}">Ceiling / Margin: <strong>${Number.isFinite(ceilingFt) ? `${ceilingFt} ft` : "—"} / ${verticalMargin === null ? "—" : `${verticalMargin} ft`}</strong></span>` +
+            `<span title="${aviationGlossary.Ceiling} ${aviationGlossary.Clearance}">Ceiling / Margin: <strong>${ceilingFt != null && Number.isFinite(Number(ceilingFt)) ? `${ceilingFt} ft` : "—"} / ${verticalMargin === null ? "—" : `${verticalMargin} ft`}</strong></span>` +
             `<span title="${aviationGlossary.NM}">Nearest Hazard: <strong>${Number.isFinite(nearestNm) ? plainDistance(nearestNm) : "—"} / ${Number.isFinite(etaMin) ? `${etaMin.toFixed(0)} min` : "—"}</strong></span>` +
-            `<span title="${aviationGlossary.fzlvl}">Freezing Level (fzlvl): <strong>${Number.isFinite(Number(telemetry.freezing_level_ft)) ? `${Math.round(Number(telemetry.freezing_level_ft))} ft` : "Not supplied"}</strong></span>` +
+            `<span title="${aviationGlossary.fzlvl}">Freezing Level (fzlvl): <strong>${telemetry.freezing_level_ft != null && Number.isFinite(Number(telemetry.freezing_level_ft)) ? `${Math.round(Number(telemetry.freezing_level_ft))} ft` : "Not supplied"}</strong></span>` +
             `<span>Hazard Source: <strong>${hazardSource}</strong></span>` +
             `<span>Destination Battery: <strong>${Number.isFinite(destinationBattery) ? `${destinationBattery.toFixed(1)}%` : "—"}</strong></span>` +
             `<span>Required Reserve: <strong>${reservePct}%</strong></span>` +
@@ -6787,10 +6851,26 @@
       inferredHazardGroup.clearLayers();
       if (!showWeatherToggle.checked) return;
       const zones =
-        lastAssessment?.weather_products?.inferred_hazard_zones ||
-        lastAssessment?.inferred_hazard_zones ||
-        [];
+        currentWorkspaceMode === "weather"
+          ? statewideInferredHazardZones
+          : lastAssessment?.weather_products?.inferred_hazard_zones ||
+            lastAssessment?.inferred_hazard_zones ||
+            [];
       for (const zone of zones) {
+        if (zone.origin === "user-placed") continue;
+        const frameTime = Date.now() + currentSimMinute * 60000;
+        const validFrom = Date.parse(zone.validFrom);
+        const validTo = Date.parse(zone.validTo);
+        if ((Number.isFinite(validFrom) && frameTime < validFrom) ||
+            (Number.isFinite(validTo) && frameTime > validTo)) continue;
+        const detail = document.createElement("div");
+        detail.style.whiteSpace = "pre-line";
+        detail.textContent =
+          `Inferred Live Hazard · ${zone.hazardType}\n` +
+          `Why: ${zone.hazardReason || "Modeled weather cue"}\n` +
+          `At your altitude: ${zone.altitudeRelevance || "Altitude relevance unavailable"}\n` +
+          `Vertical band: ${zone.minAltFt ?? "unknown"}–${zone.maxAltFt ?? "unknown"} ft\n` +
+          `Sources: ${(zone.sources || []).join(", ")}`;
         const color =
           zone.hazardType?.includes("ifr") ||
           zone.hazardType?.includes("turb") ||
@@ -6798,7 +6878,7 @@
             ? "#dc2626"
             : "#d97706";
         L.circle([zone.lat, zone.lon], {
-          pane: "cloudPane",
+          pane: "hazardPane",
           radius: Math.max(8, Number(zone.radiusNm) || 12) * 1852,
           color,
           weight: 2,
@@ -6807,28 +6887,7 @@
           dashArray: "6, 4",
         })
           .addTo(inferredHazardGroup)
-          .bindTooltip(
-            `Inferred Live Hazard · ${zone.hazardType} · Sources: ${(zone.sources || []).join(", ")}`,
-            { sticky: true }
-          );
-      }
-      for (const event of weatherEvents) {
-        const snap = getEventSnapshotAtMinute(event, currentSimMinute);
-        if (!snap.active) continue;
-        L.circle([snap.position.lat, snap.position.lon], {
-          pane: "cloudPane",
-          radius: Math.max(8, Number(snap.radiusNm) || 12) * 1852,
-          color: "#7c3aed",
-          weight: 2,
-          fillColor: "#8b5cf6",
-          fillOpacity: 0.18,
-          dashArray: "4, 4",
-        })
-          .addTo(inferredHazardGroup)
-          .bindTooltip(
-            `User-Placed Hazard · ${event.id} · ${event.presetKey || "custom"} · Source: user-placed`,
-            { sticky: true }
-          );
+          .bindTooltip(detail, { sticky: true });
       }
     }
 
@@ -6994,119 +7053,18 @@
             "Cloud Base: — · Coverage: CLR";
         }
         if (showCorridorToggle.checked) {
-          for (const region of gridFrame.gridCells || []) {
-            const color =
-              region.status === "RED"
-                ? "#dc2626"
-                : region.status === "YELLOW"
-                  ? "#d97706"
-                  : "#16a34a";
-            const half = Number(region.halfSpacing) || 0.045;
-            L.polygon([
-              [region.lat - half, region.lon - half],
-              [region.lat - half, region.lon + half],
-              [region.lat + half, region.lon + half],
-              [region.lat + half, region.lon - half],
-            ], {
-              pane: "gridPane",
-              stroke: false,
-              fillColor: color,
-              fillOpacity:
-                region.status === "RED"
-                  ? 0.34
-                  : region.status === "YELLOW"
-                    ? 0.28
-                    : 0.18,
-              interactive: false,
-            }).addTo(weatherOverlayGroup);
-          }
+          renderRiskGrid(
+            gridFrame.gridCells || [],
+            weatherOverlayGroup
+          );
         }
         if (showCloudToggle.checked) {
-          for (const sheet of gridFrame.cloudCells || []) {
-            const half = Number(sheet.halfSpacing) || 0.045;
-            const cloudStyle =
-              sheet.baseBand === "low"
-                ? { fillColor: "#64748b", fillOpacity: 0.72 }
-                : sheet.baseBand === "mid"
-                  ? { fillColor: "#60a5fa", fillOpacity: 0.66 }
-                  : { fillColor: "#c4b5fd", fillOpacity: 0.58 };
-            L.polygon([
-              [sheet.lat - half, sheet.lon - half],
-              [sheet.lat - half, sheet.lon + half],
-              [sheet.lat + half, sheet.lon + half],
-              [sheet.lat + half, sheet.lon - half],
-            ], {
-              pane: "cloudPane",
-              color: cloudStyle.fillColor,
-              weight: 0.5,
-              opacity: 0.45,
-              fillColor: cloudStyle.fillColor,
-              fillOpacity: cloudStyle.fillOpacity,
-              interactive: false,
-            }).addTo(cloudLayerGroup);
-          }
+          renderCloudGrid(
+            gridFrame.cloudCells || [],
+            cloudLayerGroup
+          );
         }
         return;
-      }
-      return;
-      if (!showCorridorToggle.checked && !showCloudToggle.checked) return;
-
-      const sim = lastAssessment?.simulation;
-      const products = lastAssessment?.weather_products;
-      const frames = Array.isArray(products?.forecast_frames)
-        ? products.forecast_frames
-        : [];
-      const timeline = Array.isArray(sim?.timeline) ? sim.timeline : [];
-      if (timeline.length === 0) return;
-
-      if (showCloudToggle.checked) {
-        const stride = Math.max(1, Math.ceil(timeline.length / 12));
-        for (let index = 0; index < timeline.length; index += stride) {
-          const entry = timeline[index];
-          const frame =
-            frames.reduce(
-              (closest, candidate) =>
-                Math.abs(candidate.time_minute - entry.time_minute) <
-                Math.abs((closest?.time_minute ?? Infinity) - entry.time_minute)
-                  ? candidate
-                  : closest,
-              null
-            ) || null;
-          const ceiling = Number(frame?.ceiling_ft);
-          if (!Number.isFinite(ceiling) || !entry.aircraft_position) continue;
-          const cruiseAltitude = Number(cruiseAltitudeProfile.value) || 1500;
-          const baseBand =
-            ceiling < 2000 ? "low" : ceiling < 3500 ? "mid" : "high";
-          const relation =
-            ceiling <= cruiseAltitude - 500
-              ? "below-cruise"
-              : ceiling >= cruiseAltitude + 500
-                ? "above-cruise"
-                : "at-cruise";
-          const cloudStyle =
-            baseBand === "low"
-              ? { fillColor: "#64748b", fillOpacity: 0.72 }
-              : baseBand === "mid"
-                ? { fillColor: "#60a5fa", fillOpacity: 0.66 }
-                : { fillColor: "#c4b5fd", fillOpacity: 0.58 };
-          L.polygon([
-            [entry.aircraft_position.lat - 0.08, entry.aircraft_position.lon - 0.10],
-            [entry.aircraft_position.lat - 0.08, entry.aircraft_position.lon + 0.10],
-            [entry.aircraft_position.lat + 0.08, entry.aircraft_position.lon + 0.10],
-            [entry.aircraft_position.lat + 0.08, entry.aircraft_position.lon - 0.10],
-          ], {
-            pane: "cloudPane",
-            stroke: false,
-            fillColor: cloudStyle.fillColor,
-            fillOpacity: cloudStyle.fillOpacity,
-            interactive: false,
-          })
-            .addTo(cloudLayerGroup)
-            .bindTooltip(
-              `${baseBand.toUpperCase()} CLOUD · Base ${ceiling} ft · ${relation}`,
-              { sticky: true }
-            );
-        }
       }
     }
 
@@ -7161,6 +7119,9 @@
 
     timeSlider.addEventListener("input", () => {
       stopPlayback();
+      pendingPrompt = null;
+      pausedForPrompt = false;
+      previousFlightEntrySnapshot = null;
       playbackMinuteHistory = [];
       const nextMin = Number(timeSlider.value);
       if (currentWorkspaceMode === "weather") {
@@ -7179,10 +7140,14 @@
 
     stepBackBtn.addEventListener("click", () => {
       stopPlayback();
+      pendingPrompt = null;
+      pausedForPrompt = false;
+      previousFlightEntrySnapshot = null;
       if (currentWorkspaceMode === "weather") {
         currentSimMinute = Math.max(0, currentSimMinute - 1);
         timeSlider.value = currentSimMinute;
         renderStatewideMinute(currentSimMinute);
+        loadStatewideWeather();
         return;
       }
       const step = getSimulationStepMinutes();
@@ -7198,10 +7163,13 @@
 
     stepFwdBtn.addEventListener("click", () => {
       stopPlayback();
+      pendingPrompt = null;
+      pausedForPrompt = false;
       if (currentWorkspaceMode === "weather") {
         currentSimMinute = Math.min(90, currentSimMinute + 1);
         timeSlider.value = currentSimMinute;
         renderStatewideMinute(currentSimMinute);
+        loadStatewideWeather();
         return;
       }
       const step = getSimulationStepMinutes();
@@ -7347,6 +7315,7 @@
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
           resetFlightBtn.disabled = false;
+          replayFlightBtn.disabled = false;
           currentSimMinute = 0;
           timeSlider.value = 0;
         } else {

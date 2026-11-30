@@ -230,6 +230,44 @@ test("weather preview includes 91 moving hazard frames and 4x finer grid density
   );
 });
 
+test("statewide icing respects altitude and overlapping convective cells", () => {
+  const zone = { id: "icing", lat: 28.15, lon: -81.65, radiusNm: 80, hazardType: "icing", minAltFt: 2000, maxAltFt: 4000 };
+  const makeFrame = (altitude, inferredZones) => generateStatewideGrid({
+    inferredZones,
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    cruiseAltitudeFt: altitude,
+    spacingDeg: 0.5,
+    endMinute: 0,
+  })[0];
+  const low = makeFrame(1000, [zone]);
+  const within = makeFrame(3000, [zone]);
+  const index = low.gridCells.findIndex((cell) => cell.hazardType === "icing");
+  assert.ok(index >= 0);
+  assert.equal(low.gridCells[index].altitudeRelevance, "Above your cruise altitude — clear vertically");
+  assert.ok(within.gridCells[index].riskScore > low.gridCells[index].riskScore);
+  const overlap = makeFrame(1000, [
+    { ...zone, id: "storm", hazardType: "convective", minAltFt: 0, maxAltFt: 5000 },
+    zone,
+  ]);
+  assert.equal(overlap.gridCells[index].convective, true);
+  assert.match(overlap.gridCells[index].altitudeRelevance, /Active/);
+});
+
+test("placed cells affect the grid only during their scheduled lifetime", () => {
+  const zones = mergeActiveHazards({ placedEvents: [{
+    id: "timed", lat: 28.15, lon: -81.65, startRadiusNm: 40,
+    presetKey: "medium", startMinute: 2, durationMinutes: 5, headingDeg: 0,
+  }] });
+  assert.equal(zones[0].headingDeg, 0);
+  const frames = generateStatewideGrid({
+    inferredZones: zones, aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    spacingDeg: 0.5, endMinute: 8,
+  });
+  assert.equal(frames[0].gridCells.some((cell) => cell.convective), false);
+  assert.equal(frames[2].gridCells.some((cell) => cell.convective), true);
+  assert.equal(frames[8].gridCells.some((cell) => cell.convective), false);
+});
+
 test("statewide grid interpolates hundreds of cells and applies low-altitude aircraft limits", () => {
   const timeline = generateStatewideGrid({
     metars: [
@@ -565,6 +603,18 @@ test("advisory polygons normalize with source IDs for inferred-live hazard prove
   assert.equal(normalized.sourceId, "CONVECTIVE-TEST");
   assert.equal(normalized.hazardType, "CONV");
   assert.equal(normalized.geometry.type, "Polygon");
+  assert.equal(normalizeHazardFeature({
+    properties: { hazard: "CONVECTIVE", altitudeHi1: 38000 },
+  }, "airsigmet").maxAltFt, 38000);
+  const icing = normalizeHazardFeature({
+    properties: { hazard: "ICE", base: "150", top: "270" },
+  }, "gairmet");
+  assert.equal(icing.minAltFt, 15000);
+  assert.equal(icing.maxAltFt, 27000);
+  const freezing = normalizeHazardFeature({
+    properties: { hazard: "FZLVL", level: "040" },
+  }, "gairmet");
+  assert.equal(freezing.freezingLevelFt, 4000);
 });
 
 test("route timeline allows a nearby regional METAR proxy and identifies its station", () => {
@@ -676,6 +726,11 @@ test("weather ingestion sends the custom User-Agent and normalizes METAR and TAF
           ],
         },
       ];
+    } else if (String(url).includes("/pirep?")) {
+      payload = { type: "FeatureCollection", features: [{
+        geometry: { type: "Point", coordinates: [-82.5, 28] },
+        properties: { obsTime: nowSeconds, fltlvl: 15, icgInt1: "LGT" },
+      }] };
     } else if (String(url).includes("format=geojson")) {
       payload = { type: "FeatureCollection", features: [] };
     }
@@ -703,6 +758,8 @@ test("weather ingestion sends the custom User-Agent and normalizes METAR and TAF
     assert.ok(metar.observedAt);
     assert.equal(taf.tafPeriods[0].windKt, 8);
     assert.equal(taf.tafPeriods[0].ceilingFt, 10000);
+    assert.equal(snapshot.pirep.data[0].altitudeFt, 1500);
+    assert.equal(snapshot.pirep.data[0].hazardType, "icing");
     assert.equal(taf.freshnessState, "fresh");
 
     globalThis.fetch = async () => {

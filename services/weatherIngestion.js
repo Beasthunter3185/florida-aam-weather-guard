@@ -56,7 +56,19 @@ async function readDiskSnapshot(product) {
       "utf8"
     );
     const snapshot = JSON.parse(raw);
-    if (snapshot && Array.isArray(snapshot.data)) return snapshot;
+    if (snapshot && Array.isArray(snapshot.data)) {
+      if (product === "gairmet") {
+        snapshot.data = snapshot.data.map((record) =>
+          record.altitudeUnits === "ft" ? record : {
+            ...record,
+            minAltFt: null,
+            maxAltFt: null,
+            freezingLevelFt: null,
+          }
+        );
+      }
+      return snapshot;
+    }
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
@@ -147,14 +159,16 @@ function normalizeTaf(row) {
 function normalizePirep(row) {
   const properties = row?.properties || row || {};
   const turbulence =
-    properties.turbulence || properties.turbulenceType || properties.turbulenceIntensity;
-  const icing = properties.icing || properties.icingType || properties.icingIntensity;
+    properties.turbulence || properties.turbulenceType || properties.turbulenceIntensity || properties.tbInt1;
+  const icing = properties.icing || properties.icingType || properties.icingIntensity || properties.icgInt1;
+  const flightLevel = finiteOrNull(properties.fltlvl);
   return {
     stationId: properties.icaoId || properties.stationId || null,
     observedAt: properties.obsTime || properties.reportTime || null,
     lat: finiteOrNull(properties.lat ?? row?.geometry?.coordinates?.[1]),
     lon: finiteOrNull(properties.lon ?? row?.geometry?.coordinates?.[0]),
-    altitudeFt: finiteOrNull(properties.altitude ?? properties.altFt),
+    altitudeFt: finiteOrNull(properties.altitude ?? properties.altFt) ??
+      (flightLevel === null ? null : flightLevel * 100),
     hazardType: turbulence
       ? "turbulence"
       : icing

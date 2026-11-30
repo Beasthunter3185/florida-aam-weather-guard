@@ -78,7 +78,7 @@ function inferredZoneAt(zone, minute) {
       ? (zone.headingDeg * Math.PI) / 180
       : (90 * Math.PI) / 180;
   const speedKt =
-    typeof zone.speedKt === "number" ? zone.speedKt : 8;
+    typeof zone.speedKt === "number" ? zone.speedKt : 0;
   const movedNm = speedKt * (minute / 60);
   const latOffsetNm = Math.cos(bearingRad) * movedNm;
   const lonOffsetNm = Math.sin(bearingRad) * movedNm;

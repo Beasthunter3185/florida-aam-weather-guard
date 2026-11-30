@@ -71,3 +71,15 @@ external cache is configured. `data/weatherFallback.json` is an intentionally
 empty offline fallback: missing live weather is reported as unavailable and
 requires a safe hold; it is never presented as clear conditions. Canned
 simulation scenarios remain usable offline.
+
+## Simulation controls
+
+The cruise altitude affects deterministic weather and clearance scores. Hazard
+popups show the modeled vertical relationship; unknown vertical extents are
+not treated as proof of clearance. The bottom map strip controls independent
+layers and resets the floating HUD. Playback pauses for threshold crossings,
+new cell entries, actionable preemptive opportunities, or hard stops; current
+risk and route lookahead are separate estimates. These are educational models,
+not operational guidance. After a maneuver changes the route, the original
+route's lookahead is marked unavailable rather than shown as the new route's
+forecast. Gemini only summarizes the resulting assessment.

@@ -1,5 +1,9 @@
 import { assessDataFreshness } from "../services/dataFreshness.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
+import {
+  annotateHazardAltitude,
+  hazardReason,
+} from "./weatherState.js";
 
 export function classifyCloudAltitudeBand({
   ceilingFt,
@@ -65,8 +69,10 @@ export function mergeActiveHazards({
             lat: Number(event.lat),
             lon: Number(event.lon),
             radiusNm: Math.max(8, Number(event.startRadiusNm) || 12),
-            headingDeg: Number(event.headingDeg) || 90,
+            headingDeg: Number.isFinite(Number(event.headingDeg)) ? Number(event.headingDeg) : 90,
             speedKt: Number(event.speedKt) || 0,
+            startMinute: Number(event.startMinute) || 0,
+            durationMinutes: Number(event.durationMinutes) || 30,
             sources: ["user-placed", event.presetKey || "custom"],
             sourceProducts: ["user-placed"],
           };
@@ -140,6 +146,7 @@ function includesPoint(geometry, point) {
 
 export function buildForecastFrames({
   aircraft,
+  cruiseAltitudeFt = 1500,
   timeline = [],
   tafs = [],
   pireps = [],
@@ -244,17 +251,26 @@ export function buildForecastFrames({
       crosswind_kt: crosswindKt,
       visibility_sm: visibilitySm,
       ceiling_ft: ceilingFt,
-      active_hazards: hazards.map((hazard) => ({
-        product: hazard.product,
-        hazardType: hazard.hazardType || "unspecified",
-        minAltFt: hazard.minAltFt ?? null,
-        maxAltFt: hazard.maxAltFt ?? null,
-        vertical_match: "unknown; aircraft altitude is not modeled",
-        horizontal_match:
-          hazard.geometry?.type === "Point"
-            ? "approximate 30 NM point radius"
-            : "route point inside polygon",
-      })),
+      active_hazards: hazards.map((hazard) => {
+        const annotated = annotateHazardAltitude(
+          hazard,
+          cruiseAltitudeFt
+        );
+        return {
+          product: hazard.product,
+          hazardType: hazard.hazardType || "unspecified",
+          minAltFt: annotated.minAltFt,
+          maxAltFt: annotated.maxAltFt,
+          appliesAtAltitude: annotated.appliesAtAltitude,
+          altitudeRelevance: annotated.altitudeRelevance,
+          hazardReason: annotated.hazardReason,
+          vertical_match: annotated.altitudeRelevance,
+          horizontal_match:
+            hazard.geometry?.type === "Point"
+              ? "approximate 30 NM point radius"
+              : "route point inside polygon",
+        };
+      }),
       nearby_pireps: nearbyPireps.slice(0, 5).map((report) => ({
         hazardType: report.hazardType,
         altitudeFt: report.altitudeFt,
@@ -346,11 +362,13 @@ export function inferLiveHazardZones({
       validTo: record.validTo,
       minAltFt: record.minAltFt ?? null,
       maxAltFt: record.maxAltFt ?? null,
+      freezingLevelFt: record.freezingLevelFt ?? null,
       sources: [
         record.sourceId || record.product,
         record.rawText || record.hazardType || record.product,
       ].filter(Boolean),
       sourceProducts: [record.product].filter(Boolean),
+      hazardReason: hazardReason(record),
     });
     zoneIndex += 1;
   }
@@ -384,14 +402,20 @@ export function inferLiveHazardZones({
     zones.push({
       id: `INF-METAR-${stationId}-${zoneIndex}`,
       origin: "inferred-live",
-      hazardType: cues.includes("localized-IFR-LIFR")
-        ? "ifr_lifr"
-        : "convective",
+      hazardType: cues.some((cue) => cue !== "localized-IFR-LIFR")
+        ? "convective" : "ifr_lifr",
       lat: airport.lat,
       lon: airport.lon,
       radiusNm: 12,
+      ceilingFt: metar.weather?.ceiling_ft ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["metar"],
+      hazardReason:
+        cues.includes("localized-IFR-LIFR") && cues.length === 1
+          ? "Low ceiling or visibility was reported below normal VFR minimums"
+          : cues.some((cue) => cue.includes("gust-spread"))
+            ? "A strong METAR gust spread indicates convective or outflow risk"
+            : "Thunderstorm, cloud, squall, or heavy-rain cues were reported by METAR",
       validFrom: metar.observedAt || metar.observedIso || null,
       validTo: null,
     });
@@ -438,21 +462,54 @@ export function inferLiveHazardZones({
     zones.push({
       id: `INF-TAF-${stationId}-${zoneIndex}`,
       origin: "inferred-live",
-      hazardType: cues.includes("TAF-IFR-LIFR") ? "ifr_lifr" : "convective",
+      hazardType: cues.some((cue) => cue !== "TAF-IFR-LIFR")
+        ? "convective" : "ifr_lifr",
       lat: airport.lat,
       lon: airport.lon,
       radiusNm: 15,
+      ceilingFt: activePeriods.find((period) =>
+        typeof period.ceilingFt === "number"
+      )?.ceilingFt ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["taf"],
+      hazardReason:
+        cues.includes("TAF-IFR-LIFR") && cues.length === 1
+          ? "TAF period predicts a low ceiling or reduced visibility"
+          : cues.some((cue) => cue.includes("gust-spread"))
+            ? "TAF predicts a strong gust spread and possible convection"
+            : "TAF contains thunderstorm, squall, cloud, or heavy-rain cues",
       validFrom: taf.validFrom || null,
       validTo: taf.validTo || null,
     });
     zoneIndex += 1;
   }
 
+  for (const report of pireps) {
+    if (
+      typeof report?.lat !== "number" ||
+      typeof report?.lon !== "number" ||
+      !["turbulence", "icing"].includes(report.hazardType)
+    ) continue;
+    zones.push({
+      id: `INF-PIREP-${zoneIndex++}`,
+      origin: "inferred-live",
+      hazardType: report.hazardType,
+      lat: report.lat,
+      lon: report.lon,
+      radiusNm: 25,
+      altitudeFt: report.altitudeFt ?? null,
+      minAltFt: report.minAltFt ?? null,
+      maxAltFt: report.maxAltFt ?? null,
+      freezingLevelFt: report.freezingLevelFt ?? null,
+      sources: [`PIREP:${report.stationId || "FLORIDA"}`],
+      sourceProducts: ["pirep"],
+      hazardReason: hazardReason(report),
+    });
+  }
+
   const unique = new Map();
   for (const zone of zones) {
-    const key = `${zone.lat.toFixed(2)}:${zone.lon.toFixed(2)}:${zone.hazardType}`;
+    const key = `${zone.lat.toFixed(2)}:${zone.lon.toFixed(2)}:${zone.hazardType}:${zone.minAltFt}:${zone.maxAltFt}:${zone.altitudeFt}:${zone.freezingLevelFt}`;
     if (!unique.has(key)) {
       unique.set(key, zone);
     } else {
@@ -471,8 +528,16 @@ export function inferLiveHazardZones({
 
 export function normalizeHazardFeature(feature, product) {
   const properties = feature?.properties || feature || {};
-  const minAltFt = properties.minAltFt ?? properties.base;
-  const maxAltFt = properties.maxAltFt ?? properties.top;
+  const altitude = (feet, flightLevel) => {
+    if (feet !== null && feet !== undefined && feet !== "" && Number.isFinite(Number(feet))) {
+      return Number(feet);
+    }
+    if (flightLevel !== null && flightLevel !== undefined && flightLevel !== "" &&
+        Number.isFinite(Number(flightLevel))) {
+      return Number(flightLevel) * (product === "gairmet" ? 100 : 1);
+    }
+    return null;
+  };
   return {
     sourceId:
       properties.seriesId ||
@@ -481,16 +546,12 @@ export function normalizeHazardFeature(feature, product) {
       feature?.id ||
       null,
     product,
-    validFrom: properties.validTimeFrom || properties.validFrom || properties.valid_start || null,
+    validFrom: properties.validTimeFrom || properties.validFrom || properties.valid_start || properties.validTime || null,
     validTo: properties.validTimeTo || properties.validTo || properties.valid_end || null,
-    minAltFt: minAltFt !== null && minAltFt !== undefined && minAltFt !== "" &&
-        Number.isFinite(Number(minAltFt))
-      ? Number(minAltFt)
-      : null,
-    maxAltFt: maxAltFt !== null && maxAltFt !== undefined && maxAltFt !== "" &&
-        Number.isFinite(Number(maxAltFt))
-      ? Number(maxAltFt)
-      : null,
+    minAltFt: altitude(properties.minAltFt ?? properties.altitudeLow1, properties.base),
+    maxAltFt: altitude(properties.maxAltFt ?? properties.altitudeHi1, properties.top),
+    freezingLevelFt: altitude(properties.freezingLevelFt, properties.level),
+    altitudeUnits: "ft",
     hazardType: properties.hazard || properties.hazardType || properties.type || null,
     geometry: feature?.geometry || properties.geometry || null,
   };
