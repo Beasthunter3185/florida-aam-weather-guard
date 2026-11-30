@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
+import { FLORIDA_BOUNDS } from "../data/floridaBoundary.js";
 import {
   AIRCRAFT_PRESETS,
   CLEAR_BASELINE_WEATHER,
@@ -9,10 +11,20 @@ import {
   computeSegmentRisk,
   destinationPoint,
   estimateAircraftResilience,
+  evaluateLowAltitudeBand,
+  evaluatePromptTrigger,
+  evaluate3DLookahead,
+  buildSkirtWaypoints,
+  isHardStopRisk,
+  resolveManeuverUnpause,
+  formatCurrentVsPeakRisk,
+  resolveArrivalState,
+  isCumulativeManeuverFeasible,
   evaluateWeatherEventAtTime,
   normalizeWeatherEvent,
   resolveAircraft,
   sampleEventWeatherAtPoint,
+  simulateFlightTimeline,
 } from "../riskEngine.js";
 
 const origin = { lat: 27.5, lon: -81, code: "KLAL" };
@@ -235,7 +247,7 @@ test("inside-cell assessment offers a relative exit and an overlapping low-inten
   assert.ok(Math.abs(skirt.resulting_battery_pct - expectedBatteryPct) <= 0.2);
 });
 
-test("entering a cell prompts below the risk threshold and offers dense edge skirts", () => {
+test("entering a cell prompts below the risk threshold and offers bounded edge skirts", () => {
   const event = {
     id: "WX-ENTRY",
     active: true,
@@ -285,7 +297,7 @@ test("entering a cell prompts below the risk threshold and offers dense edge ski
       (a, b) => a.route_economy.score - b.route_economy.score
     )[0].id
   );
-  assert.ok(skirts.every((option) => option.route_waypoints.length >= 30));
+  assert.ok(skirts.every((option) => option.route_waypoints.length >= 3));
   assert.ok(
     skirts.every(
       (option) =>
@@ -537,7 +549,7 @@ test("three overlapping weather presets are all included in entry and skirt chec
     ["WX-LARGE", "WX-MEDIUM", "WX-SMALL"]
   );
   assert.ok(skirts.length >= 2);
-  assert.ok(skirts.every((option) => option.route_waypoints.length >= 30));
+  assert.ok(skirts.every((option) => option.route_waypoints.length >= 3));
   assert.ok(
     skirts.every(
       (option) =>
@@ -800,15 +812,446 @@ test("custom aircraft profiles are normalized and trainer presets remain availab
     cruise_speed_kt: 120,
     battery_range_nm: 400,
     min_reserve_pct: 25,
+    rating: "VFR",
+    min_ceiling_ft: 1200,
+    min_visibility_sm: 3,
     ifr_certified: false,
   });
 
   assert.equal(custom.name, "Florida Trainer");
   assert.equal(custom.max_gust_kt, 120);
   assert.equal(custom.ifr_certified, false);
+  assert.equal(custom.rating, "VFR");
+  assert.equal(custom.min_ceiling_ft, 1200);
+  assert.equal(custom.min_visibility_sm, 3);
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_c152.ifr_certified, false);
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_pa28.cruise_speed_kt, 125);
   assert.equal(AIRCRAFT_PRESETS.ga_trainer_da40.cruise_speed_kt, 145);
+});
+
+test("cruise altitude and aircraft rating change deterministic low-altitude risk", () => {
+  const vfr500 = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 500,
+    visibilitySm: 4,
+    ceilingFt: 1200,
+    gustKt: 18,
+    crosswindKt: 10,
+  });
+  const vfr5000 = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 5000,
+    visibilitySm: 4,
+    ceilingFt: 1200,
+    gustKt: 18,
+    crosswindKt: 10,
+  });
+  const ifr5000 = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_ifr,
+    cruiseAltitudeFt: 5000,
+    visibilitySm: 4,
+    ceilingFt: 1200,
+    gustKt: 18,
+    crosswindKt: 10,
+  });
+
+  assert.ok(vfr5000.score > vfr500.score);
+  assert.notEqual(vfr5000.score, ifr5000.score);
+  const lowConvective = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 500,
+    visibilitySm: 10,
+    ceilingFt: 10000,
+    gustKt: 5,
+    crosswindKt: 5,
+    convective: true,
+  });
+  const highConvective = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 5000,
+    visibilitySm: 10,
+    ceilingFt: 10000,
+    gustKt: 5,
+    crosswindKt: 5,
+    convective: true,
+  });
+  assert.ok(lowConvective.score > highConvective.score);
+});
+
+test("VFR, IFR, eVTOL, and UAS presets receive distinct deterministic scores", () => {
+  const weather = {
+    visibilitySm: 4,
+    ceilingFt: 1800,
+    gustKt: 24,
+    crosswindKt: 10,
+  };
+  const c152 = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_trainer_c152,
+    cruiseAltitudeFt: 1000,
+    ...weather,
+  });
+  const c172 = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_trainer_c172,
+    cruiseAltitudeFt: 1000,
+    ...weather,
+  });
+  const archer = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.evtol_archer,
+    cruiseAltitudeFt: 1000,
+    ...weather,
+  });
+  const cargo = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.cargo_drone,
+    cruiseAltitudeFt: 1000,
+    ...weather,
+  });
+
+  const scores = [
+    c152.score,
+    c172.score,
+    archer.score,
+    cargo.score,
+  ];
+  assert.ok(new Set(scores).size >= 3);
+  assert.ok(c152.score > c172.score);
+  assert.ok(cargo.score > archer.score);
+
+  const lowAltitude = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 1000,
+    visibilitySm: 4,
+    ceilingFt: 1200,
+    gustKt: 18,
+    crosswindKt: 10,
+  });
+  const highAltitude = evaluateLowAltitudeBand({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 5000,
+    visibilitySm: 4,
+    ceilingFt: 1200,
+    gustKt: 18,
+    crosswindKt: 10,
+  });
+  assert.notEqual(lowAltitude.score, highAltitude.score);
+  assert.ok(highAltitude.score > lowAltitude.score);
+});
+
+test("unchanged 50-point baseline steps do not trigger repeat prompts", () => {
+  const previous = {
+    time_minute: 10,
+    risk: { score: 50, status: "CAUTION", triggers: [] },
+  };
+  const current = {
+    time_minute: 11,
+    risk: { score: 50, status: "CAUTION", triggers: [] },
+  };
+  const decision = evaluatePromptTrigger({
+    previousEntry: previous,
+    currentEntry: current,
+    threshold: 50,
+  });
+  assert.equal(decision.shouldPrompt, false);
+  assert.equal(decision.reason, "unchanged");
+});
+
+test("route timeline uses elapsed position, TAF period, and cruise altitude", () => {
+  const now = Date.now();
+  const aircraft = AIRCRAFT_PRESETS.ga_piston_vfr;
+  const liveMetarsByStation = {
+    KLAL: {
+      station: "KLAL",
+      stationId: "KLAL",
+      dataAgeMinutes: 0,
+      source: "live",
+      weather: {
+        wspd: 12,
+        wgst: 18,
+        wdir: 90,
+        visib: 4,
+        ceiling_ft: 1800,
+      },
+    },
+  };
+  const tafsByStation = {
+    KLAL: {
+      stationId: "KLAL",
+      tafPeriods: [
+        {
+          fromTime: now,
+          toTime: now + 3600000,
+          windKt: 12,
+          gustKt: 18,
+          windDirectionDeg: 90,
+          visibilitySm: 4,
+          ceilingFt: 1200,
+        },
+      ],
+    },
+  };
+  const common = {
+    aircraft,
+    baselineWeather: CLEAR_BASELINE_WEATHER,
+    liveMetarsByStation,
+    tafsByStation,
+    origin: FLORIDA_AIRPORTS.KLAL,
+    destination: FLORIDA_AIRPORTS.KMCO,
+    routeDistanceNm: 55,
+    stepMinutes: 10,
+    actionThreshold: 50,
+  };
+  const low = simulateFlightTimeline({
+    ...common,
+    cruiseAltitudeFt: 1000,
+  });
+  const high = simulateFlightTimeline({
+    ...common,
+    cruiseAltitudeFt: 5000,
+  });
+
+  assert.equal(low.timeline[0].weather_source.includes("taf-live-zone"), true);
+  assert.equal(
+    low.timeline[0].aircraft_position.lat !==
+      high.timeline[high.timeline.length - 1].aircraft_position.lat,
+    true
+  );
+  assert.notEqual(
+    low.timeline[0].risk.score,
+    high.timeline[0].risk.score
+  );
+});
+
+test("prompt trigger fires on severity, new hazard, hard stop, and reserve breach", () => {
+  const severity = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 30, status: "GO", triggers: [] },
+    },
+    currentEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+    },
+  });
+  assert.equal(severity.shouldPrompt, true);
+
+  const newHazard = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+      active_event_ids: [],
+    },
+    currentEntry: {
+      risk: {
+        score: 50,
+        status: "CAUTION",
+        triggers: [],
+        event_entry_event_ids: ["CELL-A"],
+      },
+      active_event_ids: ["CELL-A"],
+    },
+  });
+  assert.equal(newHazard.shouldPrompt, true);
+
+  const reserveBreach = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+    },
+    currentEntry: {
+      risk: {
+        score: 90,
+        status: "NO-GO / HOLD",
+        triggers: ["BATTERY_RESERVE_BREACH"],
+        metrics: { arrival_battery_pct: 15 },
+      },
+    },
+    reservePct: 20,
+  });
+  assert.equal(reserveBreach.shouldPrompt, true);
+  assert.equal(reserveBreach.hardStop, true);
+  assert.equal(isHardStopRisk(reserveBreach.currentEntry || {
+    risk: {
+      status: "NO-GO / HOLD",
+      triggers: ["BATTERY_RESERVE_BREACH"],
+      metrics: { arrival_battery_pct: 15 },
+    },
+  }, 20), true);
+});
+
+test("maneuver choice clears prompt pause and resumes only without a hard stop", () => {
+  const safeChoice = resolveManeuverUnpause({
+    pausedForPrompt: true,
+    entry: {
+      risk: {
+        status: "CAUTION",
+        triggers: [],
+      },
+    },
+    chosen: { feasible: true, kind: "skirt" },
+  });
+  assert.equal(safeChoice.resume, true);
+  assert.equal(safeChoice.pausedForPrompt, false);
+
+  const hardStopChoice = resolveManeuverUnpause({
+    pausedForPrompt: true,
+    entry: {
+      risk: {
+        status: "NO-GO / HOLD",
+        triggers: ["BATTERY_RESERVE_BREACH"],
+      },
+    },
+    chosen: { feasible: true, kind: "hold" },
+  });
+  assert.equal(hardStopChoice.resume, false);
+  assert.equal(hardStopChoice.pausedForPrompt, true);
+});
+
+test("current step risk and forecast peak risk have separate labels", () => {
+  const labels = formatCurrentVsPeakRisk({
+    entry: {
+      time_minute: 12,
+      risk: {
+        score: 5,
+        forecast_peak_hazard_index: 51,
+      },
+    },
+    lookaheadMinutes: 15,
+  });
+  assert.match(labels.currentLabel, /Current Risk \(T\+12m\)/);
+  assert.match(labels.currentLabel, /5\/100/);
+  assert.match(labels.peakLabel, /Lookahead Peak/);
+  assert.match(labels.peakLabel, /51\/100/);
+});
+
+test("arrival locks the flight and cumulative reserve blocks looping detours", () => {
+  const normalArrival = resolveArrivalState({
+    currentMinute: 60,
+    totalFlightMinutes: 60,
+  });
+  assert.equal(normalArrival.state, "ARRIVED");
+  assert.equal(normalArrival.arrived, true);
+  assert.equal(normalArrival.clearActiveManeuver, true);
+  assert.equal(normalArrival.clearPromptOptions, true);
+  assert.equal(normalArrival.canContinueAfterArrival, false);
+
+  const divertArrival = resolveArrivalState({
+    currentMinute: 35,
+    totalFlightMinutes: 60,
+    divertArrivalMinute: 35,
+  });
+  assert.equal(divertArrival.state, "ARRIVED");
+
+  const tightReserve = isCumulativeManeuverFeasible({
+    aircraft: { reservePct: 20, min_reserve_pct: 20 },
+    resultingBatteryPct: 18,
+    cumulativeExtraMinutes: 20,
+    cumulativeExtraDistanceNm: 30,
+  });
+  assert.equal(tightReserve.feasible, false);
+  const safeReserve = isCumulativeManeuverFeasible({
+    aircraft: { reservePct: 20, min_reserve_pct: 20 },
+    resultingBatteryPct: 45,
+    cumulativeExtraMinutes: 5,
+    cumulativeExtraDistanceNm: 8,
+  });
+  assert.equal(safeReserve.feasible, true);
+});
+
+test("bounded skirt geometry stays in Florida and uses a 3-point dogleg", () => {
+  const left = buildSkirtWaypoints({
+    aircraftPos: { lat: 27.95, lon: -82.45 },
+    destination: { lat: 28.43, lon: -81.31 },
+    center: { lat: 28.15, lon: -81.7 },
+    headingDeg: 65,
+    radiusNm: 18,
+    side: "left",
+  });
+  const right = buildSkirtWaypoints({
+    aircraftPos: { lat: 27.95, lon: -82.45 },
+    destination: { lat: 28.43, lon: -81.31 },
+    center: { lat: 28.15, lon: -81.7 },
+    headingDeg: 65,
+    radiusNm: 18,
+    side: "right",
+  });
+  assert.equal(left.length, 3);
+  assert.equal(right.length, 3);
+  for (const point of [...left, ...right]) {
+    assert.ok(point.lat >= FLORIDA_BOUNDS.minLat);
+    assert.ok(point.lat <= FLORIDA_BOUNDS.maxLat);
+    assert.ok(point.lon >= FLORIDA_BOUNDS.minLon);
+    assert.ok(point.lon <= FLORIDA_BOUNDS.maxLon);
+  }
+  assert.notDeepEqual(left[1], right[1]);
+});
+
+test("3D altitude lookahead distinguishes ceiling margin and cruise altitude", () => {
+  const low = evaluate3DLookahead({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 1000,
+    windKt: 18,
+    crosswindKt: 10,
+    ceilingFt: 1200,
+    visibilitySm: 4,
+    batteryPct: 60,
+    reservePct: 20,
+  });
+  const high = evaluate3DLookahead({
+    aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
+    cruiseAltitudeFt: 5000,
+    windKt: 18,
+    crosswindKt: 10,
+    ceilingFt: 1200,
+    visibilitySm: 4,
+    batteryPct: 60,
+    reservePct: 20,
+  });
+  assert.equal(low.verticalMarginFt, 200);
+  assert.equal(high.verticalMarginFt, -3800);
+  assert.ok(high.score >= low.score);
+  assert.deepEqual(low.lookaheadMinutes, [0, 5, 15, 30, 45, 60]);
+  assert.equal(low.cloudLayer, "BKN");
+});
+
+test("active maneuver remains committed unless score worsens or hazards change", () => {
+  const activeManeuver = {
+    initialScore: 50,
+    initialTier: "caution",
+    hazardIds: ["CELL-A"],
+  };
+  const unchanged = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+      active_event_ids: ["CELL-A"],
+    },
+    currentEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+      active_event_ids: ["CELL-A"],
+    },
+    activeManeuver,
+  });
+  assert.equal(unchanged.shouldPrompt, false);
+
+  const improving = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 60, status: "CAUTION", triggers: [] },
+      active_event_ids: ["CELL-A"],
+    },
+    currentEntry: {
+      risk: { score: 30, status: "GO", triggers: [] },
+      active_event_ids: [],
+    },
+    activeManeuver,
+  });
+  assert.equal(improving.shouldPrompt, false);
+
+  const worsening = evaluatePromptTrigger({
+    previousEntry: {
+      risk: { score: 50, status: "CAUTION", triggers: [] },
+      active_event_ids: ["CELL-A"],
+    },
+    currentEntry: {
+      risk: { score: 65, status: "REROUTE / DIVERT", triggers: [] },
+      active_event_ids: ["CELL-A", "CELL-B"],
+    },
+    activeManeuver,
+  });
+  assert.equal(worsening.shouldPrompt, true);
 });
 
 test("default step is one minute and resilience estimates use normalized model limits", () => {

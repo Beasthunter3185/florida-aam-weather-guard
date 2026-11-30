@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
@@ -8,6 +8,7 @@ import {
   buildForecastFrames,
   inferLiveHazardZones,
   normalizeHazardFeature,
+  mergeActiveHazards,
 } from "../engine/cloudAndHazardLayers.js";
 import { generateStatewideTimeline } from "../engine/statewideTimeline.js";
 import {
@@ -90,11 +91,143 @@ test("off-field METAR coverage reports spatial distance and uncertainty", () => 
 test("Florida boundary clipping keeps grid points on land and rejects Gulf/Atlantic points", () => {
   assert.equal(pointInFloridaBoundary(27.95, -82.45), true);
   assert.equal(pointInFloridaBoundary(25.76, -80.19), true);
+  assert.equal(pointInFloridaBoundary(29.65, -82.32), true);
+  assert.equal(pointInFloridaBoundary(29.15, -83.00), true);
+  assert.equal(pointInFloridaBoundary(30.44, -84.28), true);
   assert.equal(pointInFloridaBoundary(26.0, -86.0), false);
   assert.equal(pointInFloridaBoundary(28.5, -77.5), false);
-  const points = generateFloridaGridPoints(0.18);
-  assert.ok(points.length >= 300);
+  const coarsePoints = generateFloridaGridPoints(0.18);
+  const finePoints = generateFloridaGridPoints();
+  assert.ok(finePoints.length >= coarsePoints.length * 50);
+  assert.ok(finePoints.length >= 1200);
+  const points = finePoints;
   assert.ok(points.every((point) => pointInFloridaBoundary(point.lat, point.lon)));
+});
+
+test("public UX exposes one aircraft selector, exact legend ranges, replay, and shading toggle", async () => {
+  const html = await readFile(
+    path.resolve(process.cwd(), "public", "index.html"),
+    "utf8"
+  );
+  assert.equal(html.includes('id="aircraft_preset"'), false);
+  assert.ok(html.includes('id="aircraftRatingProfile"'));
+  assert.ok(html.includes("0–34"));
+  assert.ok(html.includes("35–69"));
+  assert.ok(html.includes("70–100"));
+  assert.ok(html.includes("Low Clouds"));
+  assert.ok(html.includes("Replay From T+0 (Keep Setup)"));
+  assert.ok(html.includes("Statewide / Corridor risk shading"));
+  assert.ok(html.includes("Decision &amp; Event Log"));
+  assert.ok(html.includes("weatherDrawer"));
+  assert.ok(html.includes("decisionDrawer"));
+  assert.ok(html.includes("Weather & Risk Probe"));
+  assert.ok(html.includes("weatherProbeReadout"));
+  assert.ok(html.includes("Central Florida"));
+  assert.ok(html.includes("z-index: 1200"));
+  assert.ok(html.includes("#1d4ed8"));
+  assert.ok(html.includes("#f8fafc"));
+  assert.ok(html.includes("cubic-bezier(0.22, 1, 0.36, 1)"));
+  assert.ok(html.includes("rgba(15, 23, 42, 0.35)"));
+  assert.ok(html.includes("Safe to Fly / VFR"));
+  assert.equal(html.includes('id="route_distance_nm"'), false);
+  assert.equal(html.includes('id="flight_heading_deg"'), false);
+  assert.ok(html.includes('id="origin_latitude"'));
+  assert.ok(html.includes('id="destination_longitude"'));
+  assert.ok(html.includes("Apply Coordinates"));
+  assert.equal(html.includes("Reset Floating Controls"), false);
+  assert.ok(html.includes("Plain English"));
+  assert.ok(html.includes("Pilot Terms"));
+  assert.ok(html.includes("fzlvl"));
+  assert.ok(html.includes("Statute Miles"));
+  assert.ok(html.includes("box-sizing: border-box"));
+  assert.ok(html.includes("overflow-x: hidden"));
+  assert.ok(html.includes("quickStatusPill"));
+  assert.ok(html.includes("legendToggleBtn"));
+  assert.ok(html.includes("Hover over buttons"));
+  assert.ok(html.includes("scrollWheelZoom: false"));
+  assert.ok(html.includes("safeTop ="));
+  assert.ok(html.includes("T+90m"));
+  assert.ok(html.includes("weatherPlaybackSpeed"));
+  assert.ok(html.includes("scrollWheelZoom: false"));
+  assert.ok(html.includes("T+90m"));
+  assert.ok(html.includes("weatherPlaybackSpeed"));
+  assert.ok(html.includes("scrollWheelZoom: false"));
+  assert.ok(html.includes("weather_events"));
+  assert.ok(html.includes("position: absolute"));
+  assert.ok(html.includes("leftOpen"));
+});
+
+test("live and placed hazards merge into one deterministic active hazard array", () => {
+  const merged = mergeActiveHazards({
+    inferredZones: [
+      {
+        id: "LIVE-1",
+        lat: 27.5,
+        lon: -82,
+        radiusNm: 18,
+        hazardType: "convective",
+      },
+    ],
+    placedEvents: [
+      {
+        id: "WX-1",
+        lat: 28.4,
+        lon: -81,
+        startRadiusNm: 14,
+        presetKey: "medium",
+        headingDeg: 180,
+        speedKt: 12,
+      },
+      {
+        id: "WX-1",
+        lat: 28.5,
+        lon: -80.9,
+        startRadiusNm: 16,
+        presetKey: "large",
+      },
+    ],
+  });
+  assert.equal(merged.length, 2);
+  assert.ok(merged.some((hazard) => hazard.origin === "inferred-live"));
+  assert.ok(merged.some((hazard) => hazard.origin === "user-placed"));
+  assert.ok(merged.find((hazard) => hazard.id === "WX-1").radiusNm >= 8);
+});
+
+test("weather preview includes 91 moving hazard frames and 4x finer grid density", () => {
+  const placed = mergeActiveHazards({
+    inferredZones: [],
+    placedEvents: [
+      {
+        id: "WX-PREVIEW",
+        lat: 28.15,
+        lon: -81.65,
+        startRadiusNm: 14,
+        presetKey: "medium",
+        headingDeg: 90,
+        speedKt: 8,
+      },
+    ],
+  });
+  const timeline = generateStatewideGrid({
+    metars: [],
+    tafs: [],
+    pireps: [],
+    inferredZones: placed,
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    cruiseAltitudeFt: 1500,
+    spacingDeg: 0.0225,
+    endMinute: 90,
+  });
+  assert.equal(timeline.length, 91);
+  assert.equal(timeline[0].time_minute, 0);
+  assert.equal(timeline[90].time_minute, 90);
+  assert.ok(timeline[0].gridCells.length >= 8000);
+  assert.ok(timeline[90].gridCells.length >= 8000);
+  assert.ok(
+    timeline[0].gridCells.some(
+      (cell) => cell.convective
+    )
+  );
 });
 
 test("statewide grid interpolates hundreds of cells and applies low-altitude aircraft limits", () => {
@@ -119,9 +252,9 @@ test("statewide grid interpolates hundreds of cells and applies low-altitude air
     cruiseAltitudeFt: 1500,
   });
 
-  assert.equal(timeline.length, 61);
+  assert.equal(timeline.length, 91);
   assert.ok(timeline[0].gridCells.length >= 300);
-  assert.ok(timeline[60].gridCells.length >= 300);
+  assert.ok(timeline[90].gridCells.length >= 300);
   const vfr = evaluateLowAltitudeBand({
     aircraft: AIRCRAFT_PRESETS.ga_piston_vfr,
     cruiseAltitudeFt: 1500,
@@ -142,7 +275,7 @@ test("statewide grid interpolates hundreds of cells and applies low-altitude air
   assert.ok(["YELLOW", "RED"].includes(vfr.status));
 });
 
-test("statewide timeline returns 61 one-minute frames with regional and corridor structures", () => {
+test("statewide timeline returns 91 one-minute frames with regional and corridor structures", () => {
   const now = Date.now();
   const timeline = generateStatewideTimeline({
     metars: [
@@ -174,11 +307,11 @@ test("statewide timeline returns 61 one-minute frames with regional and corridor
     aircraft: AIRCRAFT_PRESETS.evtol_joby,
   });
 
-  assert.equal(timeline.length, 61);
+  assert.equal(timeline.length, 91);
   assert.equal(timeline[0].time_minute, 0);
-  assert.equal(timeline[60].time_minute, 60);
+  assert.equal(timeline[90].time_minute, 90);
   assert.ok(timeline[0].regional.length >= 29);
-  assert.equal(timeline[60].regional.length, timeline[0].regional.length);
+  assert.equal(timeline[90].regional.length, timeline[0].regional.length);
   assert.ok(timeline[30].corridor);
   assert.ok(["GREEN", "YELLOW", "RED"].includes(timeline[30].corridor.status));
   assert.ok(Array.isArray(timeline[30].cloudSheets));

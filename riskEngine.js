@@ -1,4 +1,6 @@
 import { FLORIDA_AIRPORTS } from "./data/floridaAirports.js";
+import { FLORIDA_BOUNDS } from "./data/floridaBoundary.js";
+import { AIRCRAFT_PRESETS as SHARED_AIRCRAFT_PRESETS } from "./data/aircraftProfiles.js";
 import {
   assessDataFreshness,
   assessObservationCoverage,
@@ -8,6 +10,15 @@ export const DEFAULT_SIM_STEP_MINUTES = 1;
 export const DEFAULT_ACTION_THRESHOLD = 50;
 const PREEMPTIVE_SKIRT_TRIGGER_INDEX = 45;
 const PREEMPTIVE_SKIRT_MIN_REDUCTION = 20;
+
+function finiteAircraftNumber(value) {
+  return value !== null &&
+    value !== undefined &&
+    value !== "" &&
+    Number.isFinite(Number(value))
+      ? Number(value)
+      : null;
+}
 
 export const CLEAR_BASELINE_WEATHER = {
   label: "Clear Corridor Baseline",
@@ -19,107 +30,7 @@ export const CLEAR_BASELINE_WEATHER = {
   wxString: "",
 };
 
-export const AIRCRAFT_PRESETS = {
-  light_sport_vfr: {
-    name: "Light Sport / VFR Trainer",
-    max_gust_kt: 18,
-    max_crosswind_kt: 12,
-    cruise_speed_kt: 105,
-    battery_range_nm: 350,
-    min_reserve_pct: 25,
-    ifr_certified: false,
-  },
-  ga_piston_vfr: {
-    name: "4-Seat GA Piston (VFR)",
-    max_gust_kt: 22,
-    max_crosswind_kt: 15,
-    cruise_speed_kt: 115,
-    battery_range_nm: 420,
-    min_reserve_pct: 25,
-    ifr_certified: false,
-  },
-  ga_piston_ifr: {
-    name: "4-Seat GA Piston (IFR-Rated)",
-    max_gust_kt: 24,
-    max_crosswind_kt: 17,
-    cruise_speed_kt: 125,
-    battery_range_nm: 430,
-    min_reserve_pct: 25,
-    ifr_certified: true,
-  },
-  evtol_joby: {
-    name: "Joby S4 (Tilt-Rotor Air Taxi)",
-    max_gust_kt: 30,
-    max_crosswind_kt: 20,
-    cruise_speed_kt: 174,
-    battery_range_nm: 130,
-    min_reserve_pct: 20.0,
-    ifr_certified: true,
-  },
-  evtol_archer: {
-    name: "Archer Midnight (eVTOL)",
-    max_gust_kt: 28,
-    max_crosswind_kt: 18,
-    cruise_speed_kt: 130,
-    battery_range_nm: 87,
-    min_reserve_pct: 20.0,
-    ifr_certified: true,
-  },
-  regional_ctol: {
-    name: "Regional Electric CTOL (9-Pax)",
-    max_gust_kt: 38,
-    max_crosswind_kt: 25,
-    cruise_speed_kt: 175,
-    battery_range_nm: 300,
-    min_reserve_pct: 20.0,
-    ifr_certified: true,
-  },
-  cargo_drone: {
-    name: "Part 135 Autonomous Cargo UAS",
-    max_gust_kt: 20,
-    max_crosswind_kt: 14,
-    cruise_speed_kt: 65,
-    battery_range_nm: 40,
-    min_reserve_pct: 20.0,
-    ifr_certified: false,
-  },
-  ga_trainer_c172: {
-    name: "Cessna 172S Skyhawk (Trainer Simulation)",
-    max_gust_kt: 22,
-    max_crosswind_kt: 15,
-    cruise_speed_kt: 115,
-    battery_range_nm: 420,
-    min_reserve_pct: 20.0,
-    ifr_certified: true,
-  },
-  ga_trainer_c152: {
-    name: "Cessna 152 (Trainer Simulation)",
-    max_gust_kt: 18,
-    max_crosswind_kt: 12,
-    cruise_speed_kt: 107,
-    battery_range_nm: 350,
-    min_reserve_pct: 25.0,
-    ifr_certified: false,
-  },
-  ga_trainer_pa28: {
-    name: "Piper PA-28 Archer III (Trainer Simulation)",
-    max_gust_kt: 24,
-    max_crosswind_kt: 15,
-    cruise_speed_kt: 125,
-    battery_range_nm: 430,
-    min_reserve_pct: 25.0,
-    ifr_certified: true,
-  },
-  ga_trainer_da40: {
-    name: "Diamond DA40 (Trainer Simulation)",
-    max_gust_kt: 26,
-    max_crosswind_kt: 18,
-    cruise_speed_kt: 145,
-    battery_range_nm: 520,
-    min_reserve_pct: 25.0,
-    ifr_certified: true,
-  },
-};
+export const AIRCRAFT_PRESETS = SHARED_AIRCRAFT_PRESETS;
 
 export const STORM_PRESETS = {
   live: null,
@@ -244,12 +155,46 @@ export function evaluateLowAltitudeBand({
 }) {
   const triggers = [];
   let score = 0;
+  const finiteAircraftNumber = (value) =>
+    value !== null &&
+    value !== undefined &&
+    value !== "" &&
+    Number.isFinite(Number(value))
+      ? Number(value)
+      : null;
+  const ifrCapable =
+    typeof aircraft?.ifrCapable === "boolean"
+      ? aircraft.ifrCapable
+      : Boolean(aircraft?.ifr_certified);
+  const rating =
+    String(aircraft?.rating || (ifrCapable ? "IFR" : "VFR")).toUpperCase();
+  const ratedIfr = ifrCapable && rating === "IFR";
+  const maxGustKt =
+    finiteAircraftNumber(aircraft?.maxGustKt) ??
+    finiteAircraftNumber(aircraft?.max_gust_kt);
+  const maxCrosswindKt =
+    finiteAircraftNumber(aircraft?.maxCrosswindKt) ??
+    finiteAircraftNumber(aircraft?.max_crosswind_kt);
+  const ratingMinimumCeiling =
+    ratedIfr
+      ? (finiteAircraftNumber(aircraft?.minCeilingFtIfr) ??
+        finiteAircraftNumber(aircraft?.min_ceiling_ft) ??
+        500)
+      : (finiteAircraftNumber(aircraft?.minCeilingFtVfr) ??
+        finiteAircraftNumber(aircraft?.min_ceiling_ft) ??
+        1000);
+  const ratingMinimumVisibility =
+    ratedIfr
+      ? (finiteAircraftNumber(aircraft?.minVisSmIfr) ?? 1)
+      : (finiteAircraftNumber(aircraft?.minVisSmVfr) ??
+        finiteAircraftNumber(aircraft?.min_visibility_sm) ??
+        3);
 
   if (
     typeof ceilingFt === "number" &&
     ceilingFt <= cruiseAltitudeFt
   ) {
-    score += aircraft?.ifr_certified ? 45 : 70;
+    score += ratedIfr ? 45 : 70;
     triggers.push(
       `CLOUD_BASE_PENETRATION (${ceilingFt}ft <= ${cruiseAltitudeFt}ft cruise)`
     );
@@ -263,48 +208,97 @@ export function evaluateLowAltitudeBand({
     );
   }
 
-  const visibilityMinimum =
-    aircraft?.ifr_certified ? 1 : 3;
+  const visibilityMinimum = ratingMinimumVisibility;
   if (
     typeof visibilitySm === "number" &&
-    visibilitySm < visibilityMinimum
+    (visibilitySm < visibilityMinimum ||
+      (typeof ceilingFt === "number" &&
+        ceilingFt < ratingMinimumCeiling))
   ) {
-    score += aircraft?.ifr_certified ? 45 : 70;
-    triggers.push(
-      `VISIBILITY_BELOW_RATING_MINIMUM (${visibilitySm}SM < ${visibilityMinimum}SM)`
-    );
+    if (visibilitySm < visibilityMinimum) {
+      score += ratedIfr ? 45 : 70;
+      triggers.push(
+        `VISIBILITY_BELOW_RATING_MINIMUM (${visibilitySm}SM < ${visibilityMinimum}SM)`
+      );
+    }
+    if (
+      typeof ceilingFt === "number" &&
+      ceilingFt < ratingMinimumCeiling
+    ) {
+      score += ratedIfr ? 35 : 55;
+      triggers.push(
+        `CEILING_BELOW_RATING_MINIMUM (${ceilingFt}ft < ${ratingMinimumCeiling}ft)`
+      );
+    }
   }
 
   if (
     typeof gustKt === "number" &&
-    typeof aircraft?.max_gust_kt === "number" &&
-    gustKt >= aircraft.max_gust_kt
+    maxGustKt !== null &&
+    gustKt >= maxGustKt
   ) {
-    score += aircraft?.ifr_certified ? 35 : 45;
-    triggers.push(`GUST_LIMIT (${gustKt}kt >= ${aircraft.max_gust_kt}kt)`);
+    score += ratedIfr ? 35 : 45;
+    triggers.push(`GUST_LIMIT (${gustKt}kt >= ${maxGustKt}kt)`);
   } else if (
     typeof gustKt === "number" &&
-    typeof aircraft?.max_gust_kt === "number" &&
-    gustKt >= aircraft.max_gust_kt * 0.8
+    maxGustKt !== null &&
+    gustKt >= maxGustKt * 0.8
   ) {
-    score += 20;
-    triggers.push(`GUST_Caution (${gustKt}kt / ${aircraft.max_gust_kt}kt)`);
+    const gustRatio = gustKt / maxGustKt;
+    const gustPenalty = gustRatio >= 0.95 ? 30 : gustRatio >= 0.9 ? 25 : 20;
+    score += gustPenalty;
+    triggers.push(`GUST_Caution (${gustKt}kt / ${maxGustKt}kt)`);
   }
 
   if (
     typeof crosswindKt === "number" &&
-    typeof aircraft?.max_crosswind_kt === "number" &&
-    crosswindKt >= aircraft.max_crosswind_kt
+    maxCrosswindKt !== null &&
+    crosswindKt >= maxCrosswindKt
   ) {
-    score += 35;
+    score += ratedIfr ? 30 : 35;
     triggers.push(
-      `CROSSWIND_LIMIT (${crosswindKt}kt >= ${aircraft.max_crosswind_kt}kt)`
+      `CROSSWIND_LIMIT (${crosswindKt}kt >= ${maxCrosswindKt}kt)`
     );
+  } else if (
+    typeof crosswindKt === "number" &&
+    maxCrosswindKt !== null &&
+    crosswindKt >= maxCrosswindKt * 0.8
+  ) {
+    score += crosswindKt >= maxCrosswindKt * 0.9 ? 18 : 12;
+    triggers.push(`CROSSWIND_Caution (${crosswindKt}kt / ${maxCrosswindKt}kt)`);
   }
 
   if (convective) {
-    score += 45;
-    triggers.push("CONVECTIVE_OR_OUTFLOW_ZONE");
+    const convectiveImpact =
+      cruiseAltitudeFt < 2000
+        ? 50
+        : cruiseAltitudeFt < 3500
+          ? 45
+          : cruiseAltitudeFt < 5000
+            ? 35
+            : 28;
+    score += convectiveImpact;
+    triggers.push(
+      `CONVECTIVE_OR_OUTFLOW_ZONE_AT_${cruiseAltitudeFt}FT`
+    );
+  }
+
+  const batteryRangeNm =
+    finiteAircraftNumber(aircraft?.batteryRangeNm) ??
+    finiteAircraftNumber(aircraft?.battery_range_nm);
+  const reservePct =
+    finiteAircraftNumber(aircraft?.reservePct) ??
+    finiteAircraftNumber(aircraft?.min_reserve_pct);
+  if (batteryRangeNm !== null && batteryRangeNm < 100) {
+    score += 6;
+    triggers.push(`SHORT_MODELED_RANGE (${batteryRangeNm}NM)`);
+  } else if (batteryRangeNm !== null && batteryRangeNm < 250) {
+    score += 3;
+    triggers.push(`LIMITED_MODELED_RANGE (${batteryRangeNm}NM)`);
+  }
+  if (reservePct !== null && reservePct < 20) {
+    score += 4;
+    triggers.push(`LOW_RESERVE_THRESHOLD (${reservePct}%)`);
   }
 
   score = Math.min(100, score);
@@ -317,6 +311,514 @@ export function evaluateLowAltitudeBand({
           ? "YELLOW"
           : "GREEN",
     triggers,
+  };
+}
+
+export function riskSeverityTier(scoreOrStatus) {
+  const score =
+    typeof scoreOrStatus === "number"
+      ? scoreOrStatus
+      : null;
+  const status = String(
+    typeof scoreOrStatus === "string" ? scoreOrStatus : ""
+  ).toUpperCase();
+  if (
+    score !== null
+      ? score > 80
+      : status.includes("HOLD") ||
+        status.includes("NO-GO") ||
+        status.includes("NOGO")
+  ) return "hard";
+  if (
+    score !== null
+      ? score > 60
+      : status.includes("REROUTE") || status.includes("DIVERT")
+  ) return "reroute";
+  if (
+    score !== null
+      ? score >= 31
+      : status.includes("CAUTION") || status.includes("YELLOW")
+  ) return "caution";
+  return "go";
+}
+
+function entryRiskScore(entry) {
+  return finiteAircraftNumber(
+    entry?.risk?.score ??
+      entry?.score
+  ) ?? 0;
+}
+
+function entryHazardIds(entry) {
+  return new Set(
+    [
+      ...(Array.isArray(entry?.active_event_ids)
+        ? entry.active_event_ids
+        : []),
+      ...(entry?.intersecting_event_id
+        ? [entry.intersecting_event_id]
+        : []),
+      ...(Array.isArray(entry?.risk?.event_entry_event_ids)
+        ? entry.risk.event_entry_event_ids
+        : []),
+    ].filter(Boolean)
+  );
+}
+
+export function isHardStopRisk(entry, reservePct = null) {
+  const risk = entry?.risk || entry || {};
+  const status = String(risk.status || "").toUpperCase();
+  const triggers = Array.isArray(risk.triggers)
+    ? risk.triggers.map((trigger) => String(trigger).toUpperCase())
+    : [];
+  const arrivalBattery =
+    finiteAircraftNumber(
+      risk.metrics?.arrival_battery_pct ??
+        entry?.adjusted_battery_pct ??
+        entry?.projected_battery_pct
+    );
+  const reserve =
+    finiteAircraftNumber(reservePct);
+  return (
+    status.includes("HOLD") ||
+    status.includes("SAFE DEFAULT") ||
+    triggers.some((trigger) =>
+      trigger.includes("STALE") ||
+      trigger.includes("MISSING_TELEMETRY") ||
+      trigger.includes("RESERVE_BREACH") ||
+      trigger.includes("GUST_EXCEEDS_LIMIT") ||
+      trigger.includes("CROSSWIND_EXCEEDS_LIMIT")
+    ) ||
+    (arrivalBattery !== null && reserve !== null && arrivalBattery < reserve)
+  );
+}
+
+export function evaluatePromptTrigger({
+  previousEntry = null,
+  currentEntry,
+  activeManeuver = null,
+  threshold = DEFAULT_ACTION_THRESHOLD,
+  reservePct = null,
+}) {
+  if (!currentEntry) {
+    return { shouldPrompt: false, reason: "no-current-step", hardStop: false };
+  }
+  const score = entryRiskScore(currentEntry);
+  const previousScore =
+    previousEntry ? entryRiskScore(previousEntry) : null;
+  const currentTier = riskSeverityTier(score);
+  const previousTier =
+    previousScore !== null
+      ? riskSeverityTier(previousScore)
+      : "go";
+  const hardStop = isHardStopRisk(currentEntry, reservePct);
+  const firstExposure =
+    finiteAircraftNumber(
+      currentEntry?.risk?.forecast_first_exposure_minute
+    );
+  const lookaheadHazard =
+    firstExposure !== null &&
+    firstExposure >= 5 &&
+    firstExposure <= 15;
+  const currentHazards = entryHazardIds(currentEntry);
+  const previousHazards =
+    previousEntry ? entryHazardIds(previousEntry) : new Set();
+  const newHazard =
+    Array.from(currentHazards).some((id) => !previousHazards.has(id)) ||
+    Boolean(currentEntry?.risk?.event_entry_prompt);
+
+  if (activeManeuver) {
+    const activeScore =
+      finiteAircraftNumber(activeManeuver.initialScore) ?? score;
+    const activeTier =
+      riskSeverityTier(activeManeuver.initialTier || activeScore);
+    const activeHazards = new Set(activeManeuver.hazardIds || []);
+    const newlyThreatenedHazard =
+      Array.from(currentHazards).some((id) => !activeHazards.has(id));
+    const reserveBreached =
+      isHardStopRisk(currentEntry, reservePct) &&
+      String(
+        (Array.isArray(currentEntry?.risk?.triggers)
+          ? currentEntry.risk.triggers
+          : []
+        ).join(" ")
+      ).toUpperCase().includes("RESERVE");
+    const activeWorsened =
+      currentTier === "hard" ||
+      (["reroute", "hard"].includes(currentTier) &&
+        ["go", "caution"].includes(activeTier)) ||
+      score >= activeScore + 10 ||
+      newlyThreatenedHazard ||
+      lookaheadHazard ||
+      reserveBreached ||
+      hardStop;
+    return {
+      shouldPrompt: activeWorsened,
+      reason:
+        hardStop
+          ? "hard-stop"
+          : reserveBreached
+            ? "reserve-breach"
+            : newlyThreatenedHazard || newHazard
+              ? "new-hazard"
+              : lookaheadHazard
+                ? "lookahead-hazard"
+                : score >= activeScore + 10
+                  ? "risk-worsened"
+                  : "unchanged-or-improving",
+      hardStop,
+    };
+  }
+
+  const crossedHigherTier =
+    previousScore !== null &&
+    ["caution", "reroute", "hard"].indexOf(currentTier) >
+      ["caution", "reroute", "hard"].indexOf(previousTier);
+  const meaningfulDelta =
+    previousScore !== null &&
+    score - previousScore >= 10;
+  const thresholdCrossing =
+    previousScore !== null &&
+    previousScore < threshold &&
+    score >= threshold;
+  const shouldPrompt =
+    hardStop ||
+    (previousScore !== null &&
+      (crossedHigherTier ||
+        meaningfulDelta ||
+        thresholdCrossing ||
+        newHazard ||
+        lookaheadHazard));
+
+  return {
+    shouldPrompt,
+    reason:
+      hardStop
+        ? "hard-stop"
+        : crossedHigherTier
+          ? "severity-tier-change"
+          : meaningfulDelta
+            ? "risk-step-change"
+            : thresholdCrossing
+              ? "threshold-crossing"
+              : newHazard
+                ? "new-hazard"
+                : lookaheadHazard
+                  ? "lookahead-hazard"
+                  : "unchanged",
+    hardStop,
+  };
+}
+
+export function evaluate3DLookahead({
+  aircraft,
+  cruiseAltitudeFt = 1500,
+  windKt = 0,
+  gustKt = 0,
+  crosswindKt = 0,
+  ceilingFt = null,
+  visibilitySm = null,
+  activeHazards = [],
+  aircraftPosition = null,
+  groundSpeedKt = null,
+  batteryPct = null,
+  reservePct = null,
+  forecastMinutes = [0, 5, 15, 30, 45, 60],
+}) {
+  const altitude = Math.min(
+    5000,
+    Math.max(500, finiteAircraftNumber(cruiseAltitudeFt) ?? 1500)
+  );
+  const ceiling =
+    finiteAircraftNumber(ceilingFt);
+  const visibility =
+    finiteAircraftNumber(visibilitySm);
+  const verticalMargin =
+    ceiling !== null ? Number((ceiling - altitude).toFixed(0)) : null;
+  const cloudLayer =
+    ceiling === null
+      ? "UNKNOWN"
+      : ceiling < 1000
+        ? "OVC"
+        : ceiling <= 3000
+          ? "BKN"
+          : "SCT";
+  const ifrCapable =
+    typeof aircraft?.ifrCapable === "boolean"
+      ? aircraft.ifrCapable
+      : Boolean(aircraft?.ifr_certified);
+  const altitudeWindFactor =
+    1 +
+    Math.max(
+      -0.25,
+      Math.min(0.50, (altitude - 1500) / 7000)
+    );
+  const effectiveWindKt =
+    Math.max(0, Number(finiteAircraftNumber(windKt) ?? 0) * altitudeWindFactor);
+  const effectiveCrosswindKt =
+    Math.max(
+      0,
+      Number(finiteAircraftNumber(crosswindKt) ?? 0) * altitudeWindFactor
+    );
+  let nearestHazardNm = null;
+  let etaToHazardMin = null;
+  let activeSource = null;
+  for (const hazard of activeHazards) {
+    if (
+      hazard?.active &&
+      aircraftPosition &&
+      typeof hazard.lat === "number" &&
+      typeof hazard.lon === "number"
+    ) {
+      const distance = distanceNmBetween(
+        aircraftPosition,
+        { lat: hazard.lat, lon: hazard.lon }
+      );
+      if (nearestHazardNm === null || distance < nearestHazardNm) {
+        nearestHazardNm = distance;
+        activeSource =
+          hazard.source ||
+          hazard.origin ||
+          hazard.weatherSource ||
+          "live";
+      }
+    } else if (
+      hazard?.active &&
+      aircraftPosition &&
+      typeof hazard.position?.lat === "number" &&
+      typeof hazard.position?.lon === "number"
+    ) {
+      const distance = distanceNmBetween(
+        aircraftPosition,
+        hazard.position
+      );
+      if (nearestHazardNm === null || distance < nearestHazardNm) {
+        nearestHazardNm = distance;
+        activeSource =
+          hazard.source ||
+          hazard.origin ||
+          hazard.weatherSource ||
+          "live";
+      }
+    }
+  }
+  if (
+    nearestHazardNm !== null &&
+    finiteAircraftNumber(groundSpeedKt) !== null &&
+    groundSpeedKt > 0
+  ) {
+    etaToHazardMin =
+      (nearestHazardNm / groundSpeedKt) * 60;
+  }
+
+  let score = 0;
+  const triggers = [];
+  if (verticalMargin !== null && verticalMargin < 0) {
+    score += ifrCapable ? 45 : 70;
+    triggers.push("ALTITUDE_CLOUD_PENETRATION");
+  } else if (verticalMargin !== null && verticalMargin <= 500) {
+    score += 35;
+    triggers.push("MINIMAL_VERTICAL_CLOUD_MARGIN");
+  }
+  if (verticalMargin !== null && verticalMargin > 500) {
+    const separationBonus =
+      verticalMargin >= 2500 ? 0 : 8 - Math.round(verticalMargin / 500);
+    score = Math.max(0, score - separationBonus);
+  }
+  if (
+    visibility !== null &&
+    visibility < (ifrCapable ? 1 : 3)
+  ) {
+    score += ifrCapable ? 45 : 70;
+    triggers.push("3D_VISIBILITY_MINIMUM");
+  }
+  const maxGust =
+    finiteAircraftNumber(aircraft?.maxGustKt) ??
+    finiteAircraftNumber(aircraft?.max_gust_kt);
+  const maxCrosswind =
+    finiteAircraftNumber(aircraft?.maxCrosswindKt) ??
+    finiteAircraftNumber(aircraft?.max_crosswind_kt);
+  if (maxGust !== null && effectiveWindKt >= maxGust * 0.8) {
+    score += effectiveWindKt >= maxGust ? 35 : 20;
+    triggers.push("3D_ALTTITUDE_WIND_LIMIT");
+  }
+  if (maxCrosswind !== null && effectiveCrosswindKt >= maxCrosswind * 0.8) {
+    score += effectiveCrosswindKt >= maxCrosswind ? 35 : 18;
+    triggers.push("3D_CROSSWIND_LIMIT");
+  }
+  if (nearestHazardNm !== null && nearestHazardNm <= 25) {
+    const proximityPenalty =
+      nearestHazardNm <= 5
+        ? 45
+        : nearestHazardNm <= 12
+          ? 35
+          : nearestHazardNm <= 25
+            ? 20
+            : 0;
+    score += proximityPenalty;
+    triggers.push("NEAREST_CELL_PROXIMITY");
+  }
+  if (
+    batteryPct !== null &&
+    reservePct !== null &&
+    batteryPct < reservePct
+  ) {
+    score += 50;
+    triggers.push("3D_BATTERY_RESERVE_BREACH");
+  }
+
+  score = Math.min(100, Math.round(score));
+  return {
+    altitudeFt: altitude,
+    verticalMarginFt: verticalMargin,
+    cloudLayer,
+    effectiveWindKt: Number(effectiveWindKt.toFixed(1)),
+    effectiveCrosswindKt: Number(effectiveCrosswindKt.toFixed(1)),
+    nearestCellNm:
+      nearestHazardNm === null
+        ? null
+        : Number(nearestHazardNm.toFixed(1)),
+    etaToHazardMin:
+      etaToHazardMin === null
+        ? null
+        : Number(etaToHazardMin.toFixed(0)),
+    activeSource,
+    lookaheadMinutes: forecastMinutes,
+    score,
+    status:
+      score >= 80
+        ? "RED"
+        : score >= 35
+          ? "YELLOW"
+          : "GREEN",
+    triggers,
+  };
+}
+
+export function resolveManeuverUnpause({
+  pausedForPrompt = false,
+  entry = null,
+  chosen = null,
+}) {
+  const risk = entry?.risk || entry || {};
+  const status =
+    String(risk.status || "").toUpperCase();
+  const triggers =
+    Array.isArray(risk.triggers)
+      ? risk.triggers.map((trigger) => String(trigger).toUpperCase())
+      : [];
+  const hardStop =
+    status.includes("HOLD") ||
+    status.includes("SAFE DEFAULT") ||
+    triggers.some((trigger) =>
+      trigger.includes("RESERVE_BREACH") ||
+      trigger.includes("GUST_EXCEEDS_LIMIT") ||
+      trigger.includes("CROSSWIND_EXCEEDS_LIMIT") ||
+      trigger.includes("STALE") ||
+      trigger.includes("MISSING")
+    );
+  const chosenFeasible =
+    !chosen ||
+    chosen.feasible !== false;
+  return {
+    pausedForPrompt:
+      Boolean(pausedForPrompt) && hardStop,
+    resume:
+      Boolean(pausedForPrompt) &&
+      !hardStop &&
+      chosenFeasible,
+    hardStop,
+  };
+}
+
+export function formatCurrentVsPeakRisk({
+  entry = null,
+  lookaheadMinutes = 15,
+} = {}) {
+  const current =
+    finiteAircraftNumber(
+      entry?.risk?.score ??
+        entry?.score
+    ) ?? 0;
+  const peak =
+    finiteAircraftNumber(
+      entry?.risk?.forecast_peak_hazard_index ??
+        entry?.forecast_peak_hazard_index
+    ) ?? current;
+  return {
+    currentLabel:
+      `Current Risk (T+${entry?.time_minute ?? 0}m): ${current}/100`,
+    peakLabel:
+      `Lookahead Peak (next ${lookaheadMinutes} min): ${peak}/100`,
+  };
+}
+
+export function resolveArrivalState({
+  currentMinute = 0,
+  totalFlightMinutes = 0,
+  divertArrivalMinute = null,
+  activeManeuver = null,
+}) {
+  const elapsed =
+    Math.max(0, Number(currentMinute) || 0);
+  const total =
+    Math.max(0, Number(totalFlightMinutes) || 0);
+  const arrivalMinute =
+    divertArrivalMinute !== null &&
+    Number.isFinite(Number(divertArrivalMinute))
+      ? Number(divertArrivalMinute)
+      : total;
+  const arrived =
+    elapsed >= arrivalMinute &&
+    arrivalMinute > 0;
+  return {
+    state: arrived ? "ARRIVED" : "EN_ROUTE",
+    arrived,
+    clearActiveManeuver: arrived,
+    clearPromptOptions: arrived,
+    canContinueAfterArrival: false,
+  };
+}
+
+export function isCumulativeManeuverFeasible({
+  aircraft,
+  resultingBatteryPct,
+  projectedBatteryPct,
+  cumulativeExtraMinutes = 0,
+  cumulativeExtraDistanceNm = 0,
+  elapsedBatteryBurnPct = 0,
+}) {
+  const reserve =
+    finiteAircraftNumber(aircraft?.reservePct) ??
+    finiteAircraftNumber(aircraft?.min_reserve_pct) ??
+    20;
+  const battery =
+    finiteAircraftNumber(resultingBatteryPct) ??
+    finiteAircraftNumber(projectedBatteryPct);
+  const adjustedBattery =
+    battery === null
+      ? null
+      : battery -
+        finiteAircraftNumber(elapsedBatteryBurnPct) -
+        Math.max(
+          0,
+          finiteAircraftNumber(cumulativeExtraMinutes) ?? 0
+        ) *
+          0.02 -
+        Math.max(
+          0,
+          finiteAircraftNumber(cumulativeExtraDistanceNm) ?? 0
+        ) /
+          500;
+  return {
+    feasible:
+      adjustedBattery === null ||
+      adjustedBattery >= reserve,
+    adjustedBatteryPct:
+      adjustedBattery === null
+        ? null
+        : Number(Math.max(0, adjustedBattery).toFixed(1)),
+    reservePct: reserve,
   };
 }
 
@@ -601,26 +1103,71 @@ export function resolveAircraft(presetKey, customAircraft) {
       : base.ifr_certified;
   return {
     name: (customName || "Custom aircraft").slice(0, 60),
+    rating:
+      typeof customAircraft.rating === "string"
+        ? customAircraft.rating
+        : base.rating || (customIfr ? "IFR" : "VFR"),
+    ifrCapable: customIfr,
     max_gust_kt: Math.min(
       120,
       Math.max(1, safeNum(customAircraft.max_gust_kt, base.max_gust_kt))
+    ),
+    maxGustKt: Math.min(
+      120,
+      Math.max(1, safeNum(customAircraft.maxGustKt ?? customAircraft.max_gust_kt, base.maxGustKt ?? base.max_gust_kt))
     ),
     max_crosswind_kt: Math.max(
       1,
       Math.min(60, safeNum(customAircraft.max_crosswind_kt, base.max_crosswind_kt))
     ),
+    maxCrosswindKt: Math.max(
+      1,
+      Math.min(60, safeNum(customAircraft.maxCrosswindKt ?? customAircraft.max_crosswind_kt, base.maxCrosswindKt ?? base.max_crosswind_kt))
+    ),
     cruise_speed_kt: Math.min(
       450,
       Math.max(20, safeNum(customAircraft.cruise_speed_kt, base.cruise_speed_kt))
+    ),
+    cruiseKt: Math.min(
+      450,
+      Math.max(20, safeNum(customAircraft.cruiseKt ?? customAircraft.cruise_speed_kt, base.cruiseKt ?? base.cruise_speed_kt))
     ),
     battery_range_nm: Math.min(
       5000,
       Math.max(5, safeNum(customAircraft.battery_range_nm, base.battery_range_nm))
     ),
+    batteryRangeNm: Math.min(
+      5000,
+      Math.max(5, safeNum(customAircraft.batteryRangeNm ?? customAircraft.battery_range_nm, base.batteryRangeNm ?? base.battery_range_nm))
+    ),
     min_reserve_pct: Math.min(
       80,
       Math.max(0, safeNum(customAircraft.min_reserve_pct, base.min_reserve_pct))
     ),
+    reservePct: Math.min(
+      80,
+      Math.max(0, safeNum(customAircraft.reservePct ?? customAircraft.min_reserve_pct, base.reservePct ?? base.min_reserve_pct))
+    ),
+    min_ceiling_ft: Math.min(
+      10000,
+      Math.max(100, safeNum(customAircraft.min_ceiling_ft, base.min_ceiling_ft))
+    ),
+    minCeilingFtVfr: customIfr
+      ? (base.minCeilingFtVfr ?? 1000)
+      : Math.min(10000, Math.max(100, safeNum(customAircraft.minCeilingFtVfr ?? customAircraft.min_ceiling_ft, base.minCeilingFtVfr ?? 1000))),
+    minCeilingFtIfr: customIfr
+      ? Math.min(10000, Math.max(100, safeNum(customAircraft.minCeilingFtIfr ?? customAircraft.min_ceiling_ft, base.minCeilingFtIfr ?? 500)))
+      : null,
+    min_visibility_sm: Math.min(
+      10,
+      Math.max(0.1, safeNum(customAircraft.min_visibility_sm, base.min_visibility_sm))
+    ),
+    minVisSmVfr: customIfr
+      ? (base.minVisSmVfr ?? 3)
+      : Math.min(10, Math.max(0.1, safeNum(customAircraft.minVisSmVfr ?? customAircraft.min_visibility_sm, base.minVisSmVfr ?? 3))),
+    minVisSmIfr: customIfr
+      ? Math.min(10, Math.max(0.1, safeNum(customAircraft.minVisSmIfr ?? customAircraft.min_visibility_sm, base.minVisSmIfr ?? 1)))
+      : null,
     ifr_certified: customIfr,
   };
 }
@@ -1231,7 +1778,7 @@ function buildSmoothCurvePoints(points, samplesPerLeg = 4) {
   return sampled;
 }
 
-function buildSkirtWaypoints({
+export function buildSkirtWaypoints({
   aircraftPos,
   destination,
   center,
@@ -1240,51 +1787,116 @@ function buildSkirtWaypoints({
   side,
   startsInside,
 }) {
-  const forwardBearing = (headingDeg + 360) % 360;
-  const rearBearing = (forwardBearing + 180) % 360;
-  const distanceToCenterNm = distanceNmBetween(aircraftPos, center);
-  const startBearing =
-    startsInside && distanceToCenterNm > 0.1
-      ? bearingDegBetween(center, aircraftPos)
-      : rearBearing;
-  const clockwiseSweep = (forwardBearing - startBearing + 360) % 360;
-  const sweepDeg =
-    side === "left"
-      ? clockwiseSweep
-      : clockwiseSweep === 0
-      ? 0
-      : clockwiseSweep - 360;
-  const clearanceRadiusNm = radiusNm + 2.5;
-  const arcSegments = Math.max(1, Math.ceil(Math.abs(sweepDeg) / 15));
-  const waypoints = [aircraftPos];
-
-  if (startsInside) {
-    waypoints.push(
-      destinationPoint(
-        center,
-        startBearing,
-        Math.max(clearanceRadiusNm, distanceToCenterNm + 2.5)
-      )
+  if (!aircraftPos) return [];
+  const safeDestination =
+    destination || destinationPoint(
+      aircraftPos,
+      (headingDeg + 360) % 360,
+      35
     );
-  }
-
-  for (
-    let segment = startsInside ? 1 : 0;
-    segment <= arcSegments;
-    segment += 1
-  ) {
-    const fraction = segment / arcSegments;
-    waypoints.push(
-      destinationPoint(
-        center,
-        startBearing + sweepDeg * fraction,
-        clearanceRadiusNm
+  const routeBearing =
+    distanceNmBetween(aircraftPos, safeDestination) > 0.1
+      ? bearingDegBetween(aircraftPos, safeDestination)
+      : (headingDeg + 360) % 360;
+  const routeDistanceNm = distanceNmBetween(
+    aircraftPos,
+    safeDestination
+  );
+  const centerPoint = center || aircraftPos;
+  const centerBearing =
+    distanceNmBetween(aircraftPos, centerPoint) > 0.1
+      ? bearingDegBetween(aircraftPos, centerPoint)
+      : routeBearing;
+  const centerDistance = distanceNmBetween(
+    aircraftPos,
+    centerPoint
+  );
+  const routeAngle =
+    ((centerBearing - routeBearing) * Math.PI) / 180;
+  const alongRouteNm = Math.max(
+    0,
+    Math.min(
+      routeDistanceNm,
+      centerDistance * Math.cos(routeAngle)
+    )
+  );
+  const midpoint =
+    alongRouteNm > 0.1
+      ? destinationPoint(
+          aircraftPos,
+          routeBearing,
+          alongRouteNm
+        )
+      : { lat: aircraftPos.lat, lon: aircraftPos.lon };
+  const safetyBufferNm = Math.max(
+    8,
+    Math.min(
+      20,
+      Math.max(
+        8,
+        (Number(radiusNm) || 12) + 12
       )
-    );
-  }
-
-  if (destination) waypoints.push(destination);
-  return waypoints;
+    )
+  );
+  const lateralBearing =
+    (routeBearing +
+      (side === "left" ? -90 : 90) +
+      360) %
+    360;
+  const offsetPoint = destinationPoint(
+    midpoint,
+    lateralBearing,
+    safetyBufferNm
+  );
+  const boundedPoint = {
+    lat: Number(
+      Math.min(
+        FLORIDA_BOUNDS.maxLat,
+        Math.max(FLORIDA_BOUNDS.minLat, offsetPoint.lat)
+      ).toFixed(5)
+    ),
+    lon: Number(
+      Math.min(
+        FLORIDA_BOUNDS.maxLon,
+        Math.max(FLORIDA_BOUNDS.minLon, offsetPoint.lon)
+      ).toFixed(5)
+    ),
+  };
+  const boundedAircraft = {
+    lat: Number(
+      Math.min(
+        FLORIDA_BOUNDS.maxLat,
+        Math.max(FLORIDA_BOUNDS.minLat, aircraftPos.lat)
+      ).toFixed(5)
+    ),
+    lon: Number(
+      Math.min(
+        FLORIDA_BOUNDS.maxLon,
+        Math.max(FLORIDA_BOUNDS.minLon, aircraftPos.lon)
+      ).toFixed(5)
+    ),
+  };
+  const boundedDestination = destination
+    ? {
+        lat: Number(
+          Math.min(
+            FLORIDA_BOUNDS.maxLat,
+            Math.max(FLORIDA_BOUNDS.minLat, destination.lat)
+          ).toFixed(5)
+        ),
+        lon: Number(
+          Math.min(
+            FLORIDA_BOUNDS.maxLon,
+            Math.max(FLORIDA_BOUNDS.minLon, destination.lon)
+          ).toFixed(5)
+        ),
+      }
+    : boundedPoint;
+  return [
+    boundedAircraft,
+    boundedPoint,
+    boundedDestination,
+  ];
 }
 
 function routeEconomyScore({
@@ -1946,13 +2558,21 @@ function buildPilotOptions({
         baseEval.forecast_peak_hazard_index;
       const residualExposureAllowed =
         forecastOnly &&
-        baseEval.intersects_other_hazard &&
         riskReductionPoints >= 20 &&
         baseEval.forecast_hazard_index <=
           directRouteForecast.forecast_hazard_index;
       if (residualExposureAllowed) {
         baseEval.feasible =
           baseEval.resulting_battery_pct >= aircraft.min_reserve_pct;
+        baseEval.intersected_event_ids = Array.from(
+          new Set([
+            ...(Array.isArray(baseEval.intersected_event_ids)
+              ? baseEval.intersected_event_ids
+              : []),
+            targetEvent?.id ||
+              (forecastOnly ? proactiveHazard.event.id : null),
+          ].filter(Boolean))
+        );
       }
       baseEval.residual_exposure_allowed = residualExposureAllowed;
       baseEval.risk_reduction_points = riskReductionPoints;
@@ -1963,7 +2583,8 @@ function buildPilotOptions({
         extra_minutes: extraMinutes,
         detail: `${sideLabel} arc adds ~${extraDistanceNm} NM (+${extraMinutes} min @ ${baseEval.avg_groundspeed_kt} kt avg GS, rel ${baseEval.avg_relative_speed_kt} kt), leaving ${baseEval.resulting_battery_pct}% battery${
           residualExposureAllowed
-            ? ` · Residual modeled exposure: ${baseEval.intersected_event_details
+            ? ` · Residual modeled exposure: ${baseEval.intersected_event_ids.join(", ")}. ${
+                baseEval.intersected_event_details
                 .map(
                   (event) =>
                     `${event.event_id} at ~${event.eta_minutes} min, ${event.distance_nm} NM from center (${event.radius_nm} NM radius, ${Math.round(
@@ -2672,6 +3293,7 @@ export function computeSegmentRisk({
   extraMinutes = 0,
   stepMinutes = DEFAULT_SIM_STEP_MINUTES,
   dataQuality = null,
+  cruiseAltitudeFt = 1500,
 }) {
   const safeStep = Math.max(1, safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES));
   const eventEntryEventIds = intersectingEvent
@@ -2805,6 +3427,10 @@ export function computeSegmentRisk({
   const visSm = safeNum(weather.visib, 10.0);
   const ceilingFt = safeNum(weather.ceiling_ft, 10000);
   const wx = String(weather.wxString ?? "");
+  const cruiseAlt = Math.min(
+    5000,
+    Math.max(500, safeNum(cruiseAltitudeFt, 1500))
+  );
   const weatherIntensityFactor = Math.min(
     1,
     Math.max(0, safeNum(weather.intensity_factor, 1))
@@ -2872,6 +3498,17 @@ export function computeSegmentRisk({
     score += 35;
     triggers.push(`BELOW_WEATHER_MINIMUMS (${visSm}SM / ${ceilingFt}ft)`);
   }
+  if (ceilingFt <= cruiseAlt) {
+    score += aircraft.ifr_certified ? 45 : 70;
+    triggers.push(
+      `CLOUD_BASE_PENETRATION (${ceilingFt}ft <= ${cruiseAlt}ft cruise)`
+    );
+  } else if (ceilingFt <= cruiseAlt + 500) {
+    score += 35;
+    triggers.push(
+      `CLOUD_CLEARANCE_CAUTION (${ceilingFt}ft within 500ft of ${cruiseAlt}ft cruise)`
+    );
+  }
 
   if (wx.includes("TS") || wx.includes("SQ") || wx.includes("GR")) {
     const convectiveScore = Math.round(50 * weatherIntensityFactor);
@@ -2882,6 +3519,25 @@ export function computeSegmentRisk({
   }
 
   score = Math.min(score, 100);
+
+  const threeDimensional = evaluate3DLookahead({
+    aircraft,
+    cruiseAltitudeFt,
+    windKt: windSpd,
+    gustKt: gustSpd,
+    crosswindKt,
+    ceilingFt,
+    visibilitySm: visSm,
+    activeHazards: activeEventSnapshots,
+    aircraftPosition: aircraftPos,
+    groundSpeedKt: effectiveGroundspeed,
+    batteryPct: arrivalBatteryPct,
+    reservePct: aircraft?.min_reserve_pct,
+  });
+  const altitudeAdjustedPenalty =
+    threeDimensional.score > 0
+      ? Math.min(35, Math.round(threeDimensional.score * 0.25))
+      : 0;
 
   let status;
   let action;
@@ -2948,6 +3604,14 @@ export function computeSegmentRisk({
       vis_sm: visSm,
       ceiling_ft: ceilingFt,
       data_age_minutes: dataAgeMinutes,
+      cruise_altitude_ft: threeDimensional.altitudeFt,
+      vertical_margin_ft: threeDimensional.verticalMarginFt,
+      cloud_layer: threeDimensional.cloudLayer,
+      effective_wind_kt: threeDimensional.effectiveWindKt,
+      effective_crosswind_kt: threeDimensional.effectiveCrosswindKt,
+      nearest_cell_nm: threeDimensional.nearestCellNm,
+      eta_to_hazard_min: threeDimensional.etaToHazardMin,
+      active_hazard_source: threeDimensional.activeSource,
     },
     pilot_options: options,
     optimal_decision,
@@ -3007,6 +3671,7 @@ export function simulateFlightTimeline({
   aircraft,
   baselineWeather,
   liveMetarsByStation = null,
+  tafsByStation = null,
   origin,
   destination,
   routeDistanceNm = 35,
@@ -3015,6 +3680,7 @@ export function simulateFlightTimeline({
   weatherEvents = [],
   stepMinutes = DEFAULT_SIM_STEP_MINUTES,
   actionThreshold = DEFAULT_ACTION_THRESHOLD,
+  cruiseAltitudeFt = 1500,
 }) {
   const safeStep = Math.max(1, safeNum(stepMinutes, DEFAULT_SIM_STEP_MINUTES));
   const safeThreshold = Math.min(
@@ -3080,15 +3746,68 @@ export function simulateFlightTimeline({
       }
     }
 
+    if (nearestZone?.metar) {
+      const stationCode = nearestZone.code;
+      const taf =
+        tafsByStation?.[stationCode] ||
+        tafsByStation?.[nearestZone.metar?.station] ||
+        null;
+      const arrivalTime = Date.now() + t * 60000;
+      const period = Array.isArray(taf?.tafPeriods)
+        ? taf.tafPeriods.find((candidate) => {
+            const fromValue =
+              typeof candidate.fromTime === "number"
+                ? candidate.fromTime
+                : Date.parse(candidate.fromTime);
+            const toValue =
+              typeof candidate.toTime === "number"
+                ? candidate.toTime
+                : Date.parse(candidate.toTime);
+            return (
+              (!Number.isFinite(fromValue) || arrivalTime >= fromValue) &&
+              (!Number.isFinite(toValue) || arrivalTime < toValue)
+            );
+          }) || null
+        : null;
+      if (period) {
+        nearestZone = {
+          ...nearestZone,
+          taf,
+          tafPeriod: period,
+        };
+      }
+    }
+
     let activeWeather =
       liveMetarsByStation || !baselineWeather ? null : { ...baselineWeather };
     let stepAgeMinutes = liveMetarsByStation ? 999 : dataAgeMinutes;
     let weatherSource = activeWeather ? "baseline" : "none";
 
     if (nearestZone?.metar) {
-      activeWeather = { ...nearestZone.metar.weather };
+      const period = nearestZone.tafPeriod;
+      const metarWeather = nearestZone.metar.weather || {};
+      activeWeather = {
+        wspd: period?.windKt ?? metarWeather.wspd,
+        wgst: period?.gustKt ?? metarWeather.wgst,
+        wdir: period?.windDirectionDeg ?? metarWeather.wdir,
+        visib: period?.visibilitySm ?? metarWeather.visib,
+        ceiling_ft: period?.ceilingFt ?? metarWeather.ceiling_ft,
+        wxString: metarWeather.wxString ?? "",
+      };
       stepAgeMinutes = nearestZone.metar.dataAgeMinutes;
-      weatherSource = `live-zone:${nearestZone.code}`;
+      const source = String(
+        nearestZone.metar.source ||
+          nearestZone.metar.freshnessState ||
+          "live"
+      ).toLowerCase();
+      weatherSource =
+        source.includes("cache")
+          ? `cached-zone:${nearestZone.code}`
+          : source.includes("proxy")
+            ? `regional-proxy:${nearestZone.code}`
+            : period
+              ? `taf-live-zone:${nearestZone.code}`
+              : `live-zone:${nearestZone.code}`;
     }
 
     const activeEventSnapshots = [];
@@ -3132,6 +3851,10 @@ export function simulateFlightTimeline({
       liveMetarsByStation,
       actionThreshold: safeThreshold,
       stepMinutes: safeStep,
+      cruiseAltitudeFt: Math.min(
+        5000,
+        Math.max(500, safeNum(cruiseAltitudeFt, 1500))
+      ),
     });
 
     const stepRecord = {

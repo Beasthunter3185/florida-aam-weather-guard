@@ -1,6 +1,85 @@
 import { assessDataFreshness } from "../services/dataFreshness.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 
+export function classifyCloudAltitudeBand({
+  ceilingFt,
+  cruiseAltitudeFt = 1500,
+}) {
+  if (typeof ceilingFt !== "number" || !Number.isFinite(ceilingFt)) {
+    return {
+      baseBand: "unknown",
+      relation: "unknown",
+      cloudTopFt: null,
+    };
+  }
+  const baseBand =
+    ceilingFt < 2000
+      ? "low"
+      : ceilingFt < 3500
+        ? "mid"
+        : "high";
+  const relation =
+    ceilingFt <= cruiseAltitudeFt - 500
+      ? "below-cruise"
+      : ceilingFt >= cruiseAltitudeFt + 500
+        ? "above-cruise"
+        : "at-cruise";
+  const cloudTopFt =
+    baseBand === "low"
+      ? ceilingFt + 3000
+      : baseBand === "mid"
+        ? ceilingFt + 2500
+        : ceilingFt + 2000;
+  return {
+    baseBand,
+    relation,
+    cloudTopFt: Number(Math.round(cloudTopFt / 100) * 100),
+  };
+}
+
+export function mergeActiveHazards({
+  inferredZones = [],
+  placedEvents = [],
+} = {}) {
+  const inferred = Array.isArray(inferredZones)
+    ? inferredZones.filter(Boolean).map((zone) => ({
+        ...zone,
+        origin: "inferred-live",
+      }))
+    : [];
+  const placed = Array.isArray(placedEvents)
+    ? placedEvents
+        .filter((event) =>
+          typeof event?.lat === "number" &&
+          typeof event?.lon === "number"
+        )
+        .map((event, index) => {
+          const preset = String(event.presetKey || "").toLowerCase();
+          return {
+            id: event.id || `USER-WX-${index + 1}`,
+            origin: "user-placed",
+            hazardType:
+              preset.includes("large") || preset.includes("medium")
+                ? "convective"
+                : "modeled-weather",
+            lat: Number(event.lat),
+            lon: Number(event.lon),
+            radiusNm: Math.max(8, Number(event.startRadiusNm) || 12),
+            headingDeg: Number(event.headingDeg) || 90,
+            speedKt: Number(event.speedKt) || 0,
+            sources: ["user-placed", event.presetKey || "custom"],
+            sourceProducts: ["user-placed"],
+          };
+        })
+    : [];
+  const byId = new Map();
+  for (const hazard of [...inferred, ...placed]) {
+    if (!hazard?.id) continue;
+    byId.set(hazard.id, hazard);
+  }
+  return Array.from(byId.values());
+}
+
 function timestampMs(value) {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
   if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value)) {

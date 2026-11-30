@@ -110,7 +110,7 @@ export function generateStatewideTimeline({
   );
   const timeline = [];
 
-  for (let minute = 0; minute <= 60; minute += 1) {
+  for (let minute = 0; minute <= 90; minute += 1) {
     const arrivalMs = now + minute * 60000;
     const regional = Object.values(FLORIDA_AIRPORTS).map((airport) => {
       const mappedStation =
@@ -207,7 +207,7 @@ export function generateStatewideTimeline({
       };
     });
 
-    const progress = minute / 60;
+    const progress = minute / 90;
     const corridorPosition = {
       lat:
         origin.lat +

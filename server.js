@@ -13,6 +13,7 @@ import { fetchWeatherSnapshot } from "./services/weatherIngestion.js";
 import {
   buildForecastFrames,
   inferLiveHazardZones,
+  mergeActiveHazards,
 } from "./engine/cloudAndHazardLayers.js";
 import { buildPreflightFRAT } from "./fratAutoFill.js";
 import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
@@ -30,6 +31,7 @@ import {
   computeSegmentRisk,
   evaluateCandidateAirports,
   simulateFlightTimeline,
+  evaluateLowAltitudeBand,
 } from "./riskEngine.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -37,7 +39,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const port = process.env.PORT || 8080;
-const host = process.env.HOST || "127.0.0.1";
+const host = process.env.HOST || "0.0.0.0";
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -45,6 +47,8 @@ app.use(express.static(path.join(__dirname, "public")));
 const METAR_CACHE_TTL_MS = 5 * 60 * 1000;
 let batchMetarCache = { fetchedAt: 0, data: null, snapshot: null };
 let weatherSnapshotRequest = null;
+const WEATHER_STATE_CACHE_TTL_MS = 5 * 1000;
+const weatherStateCache = new Map();
 
 async function getWeatherSnapshot() {
   const now = Date.now();
@@ -129,6 +133,12 @@ app.get("/api/health", (req, res) => {
     status: "online",
     service: "Florida AAM Weather Risk Guard (Node.js + HTML)",
     available_aircraft: Object.keys(AIRCRAFT_PRESETS),
+    aircraft_catalog: Object.entries(AIRCRAFT_PRESETS).map(([key, aircraft]) => ({
+      key,
+      name: aircraft.name,
+      rating: aircraft.rating || (aircraft.ifr_certified ? "IFR" : "VFR"),
+      aircraft,
+    })),
     aircraft_resilience: Object.fromEntries(
       Object.entries(AIRCRAFT_PRESETS).map(([key, aircraft]) => [
         key,
@@ -160,7 +170,12 @@ app.get("/api/live-zones", async (req, res) => {
       },
     });
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    console.error("[weather-state] request failed", {
+      message: err?.message,
+      stack: err?.stack,
+      minute: req.query.minute,
+    });
+    res.status(503).json({ error: err.message, fallback: true });
   }
 });
 
@@ -168,22 +183,109 @@ app.get("/api/airports", (req, res) => {
   res.json({ airports: Object.values(FLORIDA_AIRPORTS) });
 });
 
+function compactGridTimeline(gridTimeline) {
+  return (Array.isArray(gridTimeline) ? gridTimeline : []).map((frame) => ({
+    time_minute: frame.time_minute,
+    valid_at: frame.valid_at,
+    gridCells: (frame.gridCells || []).map((cell) => [
+      cell.lat,
+      cell.lon,
+      cell.halfSpacing,
+      cell.status,
+      cell.riskScore,
+      cell.flightCategory,
+      cell.coverage,
+      cell.ceilingFt,
+      cell.visibilitySm,
+      cell.windKt,
+      cell.gustKt,
+      cell.crosswindKt,
+      Boolean(cell.convective),
+      cell.hazardType,
+    ]),
+    cloudCells: (frame.cloudCells || []).map((cell) => [
+      cell.lat,
+      cell.lon,
+      cell.halfSpacing,
+      cell.coverage,
+      cell.ceilingFt,
+      cell.cloudTopFt,
+      cell.baseBand,
+      cell.relation,
+      cell.cruiseAltitudeFt,
+      cell.status,
+    ]),
+  }));
+}
+
 app.get("/api/weather-state", async (req, res) => {
   try {
     const mode = String(req.query.mode || "live");
     const aircraftPreset =
       String(req.query.aircraft_preset || "regional_ctol");
+    let placedWeatherEvents = [];
+    if (typeof req.query.weather_events === "string") {
+      try {
+        const parsed = JSON.parse(req.query.weather_events);
+        placedWeatherEvents = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        placedWeatherEvents = [];
+      }
+    }
+    let customAircraft = null;
+    if (typeof req.query.custom_aircraft === "string") {
+      try {
+        customAircraft = JSON.parse(req.query.custom_aircraft);
+      } catch {
+        customAircraft = null;
+      }
+    }
     const cruiseAltitudeFt = Math.min(
       5000,
       Math.max(
-        1500,
+        500,
         toFiniteNumber(req.query.cruise_altitude_ft, 1500)
       )
     );
+    const gridSpacingDeg = Math.min(
+      0.09,
+      Math.max(
+        0.045,
+        toFiniteNumber(req.query.grid_spacing, 0.045)
+      )
+    );
+    const requestedMinute =
+      req.query.minute === undefined
+        ? null
+        : Math.min(
+            90,
+            Math.max(
+              0,
+              toFiniteNumber(req.query.minute, 0)
+            )
+          );
+    const weatherStateKey = JSON.stringify({
+      mode,
+      aircraftPreset,
+      customAircraft,
+      placedWeatherEvents,
+      cruiseAltitudeFt,
+      gridSpacingDeg,
+      minute: requestedMinute,
+    });
+    const cachedWeatherState =
+      weatherStateCache.get(weatherStateKey);
+    if (
+      cachedWeatherState &&
+      Date.now() - cachedWeatherState.cachedAt <
+        WEATHER_STATE_CACHE_TTL_MS
+    ) {
+      return res.json(cachedWeatherState.payload);
+    }
     const aircraft =
       resolveAircraft(
         aircraftPreset,
-        null
+        customAircraft
       );
     const snapshot =
       mode === "calm"
@@ -201,11 +303,15 @@ app.get("/api/weather-state", async (req, res) => {
       gairmets,
       sigmets,
     });
+    const combinedHazardZones = mergeActiveHazards({
+      inferredZones: inferredHazardZones,
+      placedEvents: placedWeatherEvents,
+    });
     const timeline = generateStatewideTimeline({
       metars,
       tafs,
       pireps,
-      inferredZones: inferredHazardZones,
+      inferredZones: combinedHazardZones,
       aircraft,
       origin: { lat: 27.9889, lon: -82.0186 },
       destination: { lat: 28.4312, lon: -81.3081 },
@@ -214,26 +320,117 @@ app.get("/api/weather-state", async (req, res) => {
       metars,
       tafs,
       pireps,
-      inferredZones: inferredHazardZones,
+      inferredZones: combinedHazardZones,
       aircraft,
       cruiseAltitudeFt,
-      spacingDeg: 0.18,
+      spacingDeg: gridSpacingDeg,
+      startMinute:
+        requestedMinute === null ? 0 : requestedMinute,
+      endMinute: requestedMinute === null ? 90 : requestedMinute,
     });
-    res.json({
-      minutes: 61,
+    const resolvedCustom = customAircraft
+      ? resolveAircraft("custom", customAircraft)
+      : null;
+    const catalogPresets = [
+      ...Object.entries(AIRCRAFT_PRESETS).map(([key, preset]) => ({
+        key,
+        preset,
+      })),
+      ...(resolvedCustom
+        ? [{
+            key: aircraftPreset.startsWith("custom:")
+              ? aircraftPreset
+              : "custom",
+            preset: resolvedCustom,
+          }]
+        : []),
+    ];
+    const statusFromAssessment = (assessment) =>
+      assessment.status === "RED"
+        ? "NO-GO"
+        : assessment.status === "YELLOW"
+          ? "CAUTION"
+          : "GO";
+    const aircraftCatalogTimeline = gridTimeline.map((frame) => {
+      const catalog = catalogPresets.map(({ key, preset }) => {
+        let highestScore = 0;
+        let highestAssessment = null;
+        for (const cell of frame.gridCells || []) {
+          const assessment = evaluateLowAltitudeBand({
+            aircraft: preset,
+            cruiseAltitudeFt,
+            visibilitySm: cell.visibilitySm,
+            ceilingFt: cell.ceilingFt,
+            gustKt: cell.gustKt,
+            crosswindKt: cell.crosswindKt,
+            convective: Boolean(cell.convective),
+          });
+          if (assessment.score > highestScore) {
+            highestScore = assessment.score;
+            highestAssessment = assessment;
+          }
+        }
+        return {
+          key,
+          name: preset.name,
+          rating: preset.rating || (preset.ifrCapable || preset.ifr_certified ? "IFR" : "VFR"),
+          riskScore: highestScore,
+          status: highestAssessment
+            ? statusFromAssessment(highestAssessment)
+            : "GO",
+          aircraft: preset,
+        };
+      });
+      return {
+        time_minute: frame.time_minute,
+        catalog,
+      };
+    });
+    const aircraftCatalog =
+      aircraftCatalogTimeline.find((entry) =>
+        entry.time_minute === (requestedMinute ?? 0)
+      )?.catalog ||
+      aircraftCatalogTimeline[0]?.catalog ||
+      [];
+    console.info("[weather-state] frame", {
+      minute: requestedMinute,
+      frameCount: gridTimeline.length,
+      gridCellCount:
+        gridTimeline[0]?.gridCells?.length ||
+        0,
+    });
+    const weatherStatePayload = {
+      minutes: 91,
       resolution: "1-minute",
-      window: "t+0 through t+60",
+      window: "t+0 through t+90",
       aircraft,
       cruiseAltitudeFt,
       gridCellCount: gridTimeline[0]?.gridCells?.length || 0,
+      aircraftCatalog,
+      aircraftCatalogTimeline,
       source: snapshot?.metar?.source || "canned-calm",
       fetchedAt: snapshot?.fetchedAt || null,
-      inferredHazardZones,
+      inferredHazardZones: combinedHazardZones,
       timeline,
-      gridTimeline,
+      gridTimeline: compactGridTimeline(gridTimeline),
+    };
+    weatherStateCache.set(weatherStateKey, {
+      cachedAt: Date.now(),
+      payload: weatherStatePayload,
     });
+    if (weatherStateCache.size > 40) {
+      const oldestKey =
+        weatherStateCache.keys().next().value;
+      if (oldestKey) weatherStateCache.delete(oldestKey);
+    }
+    res.json(weatherStatePayload);
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    console.error("[weather-state] request failed", {
+      message: err?.message,
+      stack: err?.stack,
+      minute: req.query.minute,
+    });
+    res.status(503).json({ error: err.message, fallback: true });
   }
 });
 
@@ -250,7 +447,7 @@ app.get("/api/weather-products", async (req, res) => {
       airsigmets: snapshot.airsigmet,
     });
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    res.status(503).json({ error: err.message, fallback: true });
   }
 });
 
@@ -269,6 +466,7 @@ app.post("/api/assess", async (req, res) => {
     weather_events = [],
     step_minutes = DEFAULT_SIM_STEP_MINUTES,
     action_threshold = DEFAULT_ACTION_THRESHOLD,
+    cruise_altitude_ft = 1500,
   } = req.body || {};
 
   const aircraft = resolveAircraft(aircraft_preset, custom_aircraft);
@@ -280,6 +478,10 @@ app.post("/api/assess", async (req, res) => {
   const safeActionThreshold = Math.min(
     100,
     Math.max(1, toFiniteNumber(action_threshold, DEFAULT_ACTION_THRESHOLD))
+  );
+  const safeCruiseAltitudeFt = Math.min(
+    5000,
+    Math.max(500, toFiniteNumber(cruise_altitude_ft, 1500))
   );
   const cleanStation =
     String(station || "KLAL")
@@ -296,6 +498,7 @@ app.post("/api/assess", async (req, res) => {
   let liveMeta = null;
   let liveMetarsByStation = null;
   let timelineLiveMetars = null;
+  let tafsByStation = null;
   let weatherSnapshot = null;
   let inferredHazardZones = [];
   let effectiveWeatherEvents = Array.isArray(weather_events)
@@ -307,6 +510,9 @@ app.post("/api/assess", async (req, res) => {
       weatherSnapshot = await getWeatherSnapshot();
       liveMetarsByStation = Object.fromEntries(
         weatherSnapshot.metar.data.map((record) => [record.stationId || record.station, record])
+      );
+      tafsByStation = Object.fromEntries(
+        weatherSnapshot.taf.data.map((record) => [record.stationId, record])
       );
       inferredHazardZones = inferLiveHazardZones({
         metars: weatherSnapshot.metar.data,
@@ -379,7 +585,8 @@ app.post("/api/assess", async (req, res) => {
       const simulation = simulateFlightTimeline({
         aircraft,
         baselineWeather: null,
-        liveMetarsByStation: null,
+        liveMetarsByStation,
+        tafsByStation,
         origin,
         destination,
         routeDistanceNm: safeDistanceNm,
@@ -388,6 +595,7 @@ app.post("/api/assess", async (req, res) => {
         weatherEvents: effectiveWeatherEvents,
         stepMinutes: safeStepMinutes,
         actionThreshold: safeActionThreshold,
+        cruiseAltitudeFt: safeCruiseAltitudeFt,
       });
 
       const risk = computeSegmentRisk({
@@ -401,6 +609,7 @@ app.post("/api/assess", async (req, res) => {
         destination,
         actionThreshold: safeActionThreshold,
         stepMinutes: safeStepMinutes,
+        cruiseAltitudeFt: safeCruiseAltitudeFt,
       });
       const frats = buildPreflightFRAT({
         aircraft,
@@ -453,7 +662,8 @@ app.post("/api/assess", async (req, res) => {
   const simulation = simulateFlightTimeline({
     aircraft,
     baselineWeather: weather,
-    liveMetarsByStation: null,
+    liveMetarsByStation,
+    tafsByStation,
     origin,
     destination,
     routeDistanceNm: safeDistanceNm,
@@ -462,6 +672,7 @@ app.post("/api/assess", async (req, res) => {
     weatherEvents: effectiveWeatherEvents,
     stepMinutes: safeStepMinutes,
     actionThreshold: safeActionThreshold,
+    cruiseAltitudeFt: safeCruiseAltitudeFt,
   });
 
   const risk = simulation.worst_case
@@ -478,6 +689,7 @@ app.post("/api/assess", async (req, res) => {
         liveMetarsByStation,
         actionThreshold: safeActionThreshold,
         stepMinutes: safeStepMinutes,
+        cruiseAltitudeFt: safeCruiseAltitudeFt,
       });
 
   const airportEvaluations = usesLiveZones
@@ -1037,10 +1249,25 @@ app.post("/api/briefing", async (req, res) => {
   for (const model of BRIEFING_MODELS) {
     for (let retry = 0; retry < 2; retry++) {
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-        });
+        const responsePromise =
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+          });
+        const timeoutPromise =
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(
+                new Error("Gemini briefing request timed out")
+              ),
+              12000
+            )
+          );
+        const response =
+          await Promise.race([
+            responsePromise,
+            timeoutPromise,
+          ]);
 
         if (response?.text) {
           return res.json({
@@ -1082,6 +1309,14 @@ app.post("/api/briefing", async (req, res) => {
     briefing: fallbackBriefing,
     source: "deterministic-fallback",
   });
+});
+
+process.on("unhandledRejection", (error) => {
+  console.error("[process] unhandledRejection", error);
+});
+
+process.on("uncaughtException", (error) => {
+  console.error("[process] uncaughtException", error);
 });
 
 app.listen(port, host, () => {

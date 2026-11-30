@@ -3,6 +3,7 @@ import {
 } from "../data/floridaBoundary.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { evaluateLowAltitudeBand } from "../riskEngine.js";
+import { classifyCloudAltitudeBand } from "./cloudAndHazardLayers.js";
 
 function timestampMs(value) {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
@@ -93,7 +94,13 @@ function movedZone(zone, minute) {
   };
 }
 
-function buildFloridaGrid(spacingDeg = 0.18) {
+const FLORIDA_GRID_CACHE = new Map();
+
+function buildFloridaGrid(spacingDeg = 0.0225) {
+  const cacheKey = Number(spacingDeg).toFixed(4);
+  if (FLORIDA_GRID_CACHE.has(cacheKey)) {
+    return FLORIDA_GRID_CACHE.get(cacheKey);
+  }
   const cells = [];
   for (let lat = 24.25; lat <= 31.1; lat += spacingDeg) {
     for (let lon = -87.65; lon <= -79.7; lon += spacingDeg) {
@@ -106,6 +113,7 @@ function buildFloridaGrid(spacingDeg = 0.18) {
       }
     }
   }
+  FLORIDA_GRID_CACHE.set(cacheKey, cells);
   return cells;
 }
 
@@ -138,9 +146,29 @@ export function generateStatewideGrid({
   aircraft = null,
   cruiseAltitudeFt = 1500,
   now = Date.now(),
-  spacingDeg = 0.18,
+  spacingDeg = 0.0225,
+  startMinute = 0,
+  endMinute = 90,
 } = {}) {
   const grid = buildFloridaGrid(spacingDeg);
+  const safeStartMinute = Math.min(
+    90,
+    Math.max(
+      0,
+      Number.isFinite(Number(startMinute))
+        ? Number(startMinute)
+        : 0
+    )
+  );
+  const safeEndMinute = Math.min(
+    90,
+    Math.max(
+      0,
+      Number.isFinite(Number(endMinute))
+        ? Number(endMinute)
+        : 90
+    )
+  );
   const metarRecords = metars
     .map((metar) => {
       const stationId = metar.stationId || metar.station;
@@ -167,7 +195,7 @@ export function generateStatewideGrid({
   );
   const timeline = [];
 
-  for (let minute = 0; minute <= 60; minute += 1) {
+  for (let minute = safeStartMinute; minute <= safeEndMinute; minute += 1) {
     const arrivalMs = now + minute * 60000;
     const gridCells = [];
     const cloudCells = [];
@@ -323,12 +351,20 @@ export function generateStatewideGrid({
       };
       gridCells.push(cell);
       if (coverage !== "CLR") {
+        const cloudBand = classifyCloudAltitudeBand({
+          ceilingFt,
+          cruiseAltitudeFt,
+        });
         cloudCells.push({
           lat: point.lat,
           lon: point.lon,
           halfSpacing: point.halfSpacing,
           coverage,
           ceilingFt: cell.ceilingFt,
+          cloudTopFt: cloudBand.cloudTopFt,
+          baseBand: cloudBand.baseBand,
+          relation: cloudBand.relation,
+          cruiseAltitudeFt,
           status,
         });
       }
@@ -349,6 +385,6 @@ export function generateStatewideGrid({
   return timeline;
 }
 
-export function generateFloridaGridPoints(spacingDeg = 0.18) {
+export function generateFloridaGridPoints(spacingDeg = 0.0225) {
   return buildFloridaGrid(spacingDeg);
 }

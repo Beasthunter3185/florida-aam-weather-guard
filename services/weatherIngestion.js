@@ -21,6 +21,7 @@ const USER_AGENT =
   process.env.AVIATIONWEATHER_USER_AGENT ||
   "florida-aam-weather-guard/1.0 (server-side weather ingestion)";
 const REQUEST_GAP_MS = 650;
+const REQUEST_TIMEOUT_MS = 12000;
 const PRODUCT_TTLS_MS = {
   metar: 5 * 60 * 1000,
   taf: 15 * 60 * 1000,
@@ -84,12 +85,29 @@ function requestJson(url) {
     const delay = Math.max(0, nextRequestAt - Date.now());
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     nextRequestAt = Date.now() + REQUEST_GAP_MS;
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "application/geo+json, application/json",
-      },
-    });
+    const controller =
+      typeof AbortController === "function"
+        ? new AbortController()
+        : null;
+    const timeout =
+      controller
+        ? setTimeout(
+            () => controller.abort(),
+            REQUEST_TIMEOUT_MS
+          )
+        : null;
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "application/geo+json, application/json",
+        },
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
     if (response.status === 204) {
       return [];
     }
