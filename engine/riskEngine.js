@@ -598,6 +598,13 @@ export function evaluate3DLookahead({
   let etaToHazardMin = null;
   let activeSource = null;
   for (const hazard of activeHazards) {
+    const hazardAltitude = classifyHazardAltitude({
+      hazardType: hazard?.hazardType || hazard?.presetKey,
+      cruiseAltitudeFt: altitude,
+      minAltFt: hazard?.minAltFt,
+      maxAltFt: hazard?.maxAltFt,
+    });
+    if (hazardAltitude.appliesAtAltitude === false) continue;
     if (
       hazard?.active &&
       aircraftPosition &&
@@ -1237,6 +1244,14 @@ export function normalizeWeatherEvent(raw, idx = 0) {
     strengthProfile === "epicenter"
       ? Math.min(0.25, Math.max(0, safeNum(raw?.radialDecayPerNm, 0.05)))
       : 0;
+  const minAltFt = Math.min(
+    18000,
+    Math.max(0, safeNum(raw?.minAltFt, 0))
+  );
+  const maxAltFt = Math.min(
+    45000,
+    Math.max(minAltFt, safeNum(raw?.maxAltFt, 12000))
+  );
 
   return {
     id: String(raw?.id || `wx-${idx + 1}`),
@@ -1258,6 +1273,8 @@ export function normalizeWeatherEvent(raw, idx = 0) {
     visib: safeNum(raw?.visib, presetBase.visib),
     ceiling_ft: safeNum(raw?.ceiling_ft, presetBase.ceiling_ft),
     wxString: raw?.wxString !== undefined ? String(raw.wxString) : presetBase.wxString,
+    minAltFt,
+    maxAltFt,
   };
 }
 
@@ -1309,6 +1326,8 @@ export function evaluateWeatherEventAtTime(event, elapsedMinutes) {
     visib: event.visib,
     ceiling_ft: event.ceiling_ft,
     wxString: event.wxString,
+    minAltFt: event.minAltFt,
+    maxAltFt: event.maxAltFt,
     active,
     expired,
     progress: Number(progress.toFixed(2)),
@@ -3865,7 +3884,15 @@ export function simulateFlightTimeline({
       const snap = evaluateWeatherEventAtTime(ev, t);
       activeEventSnapshots.push(snap);
 
-      if (snap.active && aircraftPos) {
+      const altitude = classifyHazardAltitude({
+        hazardType: ev.presetKey === "small" ? "modeled-weather" : "convective",
+        cruiseAltitudeFt,
+        minAltFt: snap.minAltFt,
+        maxAltFt: snap.maxAltFt,
+      });
+      snap.appliesAtAltitude = altitude.appliesAtAltitude;
+      snap.altitudeRelevance = altitude.relevance;
+      if (snap.active && altitude.appliesAtAltitude !== false && aircraftPos) {
         const distNm = distanceNmBetween(aircraftPos, snap.position);
         if (distNm <= snap.radiusNm && distNm < closestDistNm) {
           closestDistNm = distNm;
@@ -3880,6 +3907,9 @@ export function simulateFlightTimeline({
       stepAgeMinutes = 0;
       weatherSource = `event:${intersectingEvent.id} (${intersectingEvent.strengthProfile}, r=${sampled.radialFactor}x)`;
     }
+    const applicableEventSnapshots = activeEventSnapshots.filter(
+      (snapshot) => snapshot.appliesAtAltitude !== false
+    );
 
     const risk = computeSegmentRisk({
       aircraft,
@@ -3890,7 +3920,7 @@ export function simulateFlightTimeline({
       flownDistanceNm: flownNm,
       intersectingEvent,
       activeZone: nearestZone,
-      activeEventSnapshots,
+      activeEventSnapshots: applicableEventSnapshots,
       aircraftPos,
       origin,
       destination,
@@ -3911,7 +3941,7 @@ export function simulateFlightTimeline({
       dataAgeMinutes: baselineAgeMinutes,
       flownDistanceNm: flownNm,
       activeZone: nearestZone,
-      activeEventSnapshots,
+      activeEventSnapshots: applicableEventSnapshots,
       aircraftPos,
       origin,
       destination,

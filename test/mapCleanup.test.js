@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createContext, runInContext } from "node:vm";
+
+const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
+
+function extract(start, end) {
+  const first = html.indexOf(start);
+  const last = html.indexOf(end, first);
+  assert.ok(first >= 0 && last > first);
+  return html.slice(first, last);
+}
+
+function setup() {
+  const handlers = {};
+  const classes = () => ({
+    add() {},
+    toggle() {},
+    remove() {},
+  });
+  const element = () => ({ classList: classes(), textContent: "", innerHTML: "" });
+  const layer = () => ({
+    addTo() {},
+    removeFrom() {},
+    setStyle() {},
+    setLatLng() {},
+    setPopupContent() {},
+    setTooltipContent() {},
+    setLatLngs(points) { this.points = points; },
+  });
+  const context = {
+    currentWorkspaceMode: "flight",
+    currentSimMinute: 4,
+    isPlaying: true,
+    flightHasStarted: true,
+    pendingPrompt: { entry: { time_minute: 4 } },
+    pausedForPrompt: true,
+    previousFlightEntrySnapshot: { score: 60 },
+    activeManeuverPlan: { title: "Divert" },
+    decisionEventHistory: [{ minute: 4 }],
+    decidedTriggersByMinute: new Map([["hazard", 4]]),
+    trailByMinute: new Map([[4, { lat: 28, lon: -81 }]]),
+    lastAssessment: { simulation: { total_flight_minutes: 20, timeline: [{}] } },
+    originPoint: { lat: 28, lon: -82 },
+    destPoint: { lat: 29, lon: -81, name: "Destination" },
+    selectedAircraft: "aircraft",
+    cruiseAltitude: 3500,
+    weatherEvents: [{ id: "WX-1" }],
+    assessmentRequestId: 0,
+    assessmentInProgress: false,
+    timeSlider: { value: 4 },
+    timeReadout: element(),
+    stepSummary: element(),
+    flightTelemetryStrip: element(),
+    decisionPromptPanel: element(),
+    weatherModeBtn: element(),
+    flightModeBtn: element(),
+    weatherProbeReadout: element(),
+    weatherPointReadout: element(),
+    playSimBtn: element(),
+    resetFlightBtn: { addEventListener(type, fn) { handlers.reset = fn; } },
+    replayFlightBtn: element(),
+    output: element(),
+    briefingBtn: element(),
+    briefingOutput: element(),
+    originMarker: layer(),
+    destMarker: layer(),
+    routeLine: layer(),
+    flownTrailLine: layer(),
+    aircraftMarker: layer(),
+    weatherProbeMarker: layer(),
+    rerouteOverlayGroup: { count: 2, clearLayers() { this.count = 0; } },
+    map: { closePopup() {}, hasLayer() { return false; }, removeLayer() {} },
+    document: {
+      getElementById(id) {
+        if (id === "clearCanvasBtn") {
+          return { addEventListener(type, fn) { handlers.clear = fn; } };
+        }
+        return element();
+      },
+      querySelectorAll() { return []; },
+    },
+    stopPlayback() { context.isPlaying = false; },
+    setPickMode() {},
+    setEndpointMarkersVisible() {},
+    recordTrailPoint(minute, point) { context.trailByMinute.set(minute, point); },
+    renderDecisionEventLog() {},
+    renderPreflightAndManeuverCards() {},
+    renderWeatherProductSummary() {},
+    renderCorridorAndCloudLayers() {},
+    renderStatewideMinute() {},
+    loadStatewideWeather() {},
+    updateQuickStatus() {},
+    updateAircraftMarkerAtTime() {
+      context.flownTrailLine.setLatLngs([[28, -82]]);
+      context.rerouteOverlayGroup.count = 1;
+      context.pendingPrompt = { entry: { time_minute: 0 } };
+      context.decisionEventHistory.push({ minute: 0 });
+    },
+  };
+  createContext(context);
+  runInContext(extract(
+    "    function resetBranchedFlightState() {",
+    "    function renderDecisionEventLog() {"
+  ), context);
+  runInContext(extract(
+    "    function setWorkspaceMode(mode) {",
+    "    async function loadStatewideWeather() {"
+  ), context);
+  return { context, handlers };
+}
+
+function assertClean(context) {
+  assert.equal(context.isPlaying, false);
+  assert.equal(context.currentSimMinute, 0);
+  assert.equal(context.timeSlider.value, 0);
+  assert.equal(context.flownTrailLine.points.length, 0);
+  assert.equal(context.rerouteOverlayGroup.count, 0);
+  assert.equal(context.pendingPrompt, null);
+  assert.equal(context.pausedForPrompt, false);
+  assert.equal(context.activeManeuverPlan, null);
+  assert.equal(context.decisionEventHistory.length, 0);
+}
+
+test("full reset and canvas clear remove flight graphics without losing setup", () => {
+  for (const action of ["reset", "clear"]) {
+    const { context, handlers } = setup();
+    handlers[action]();
+    assertClean(context);
+    assert.equal(context.selectedAircraft, "aircraft");
+    assert.equal(context.cruiseAltitude, 3500);
+    assert.equal(context.originPoint.lon, -82);
+    assert.equal(context.destPoint.lon, -81);
+    assert.equal(context.weatherEvents[0].id, "WX-1");
+  }
+});
+
+test("mode switches reset playback and do not restore transient graphics", () => {
+  const { context } = setup();
+  context.setWorkspaceMode("weather");
+  assertClean(context);
+  assert.equal(context.timeSlider.max, 90);
+  context.setWorkspaceMode("flight");
+  assertClean(context);
+  assert.equal(context.timeSlider.max, 20);
+  assert.equal(context.weatherEvents[0].id, "WX-1");
+});
+
+test("clearing during an assessment invalidates the pending and previous results", () => {
+  const { context, handlers } = setup();
+  context.assessmentInProgress = true;
+  handlers.clear();
+  assertClean(context);
+  assert.equal(context.assessmentRequestId, 1);
+  assert.equal(context.lastAssessment, null);
+  assert.equal(context.playSimBtn.disabled, true);
+  assert.match(context.output.textContent, /Assessment canceled/);
+  assert.equal(context.weatherEvents[0].id, "WX-1");
+});

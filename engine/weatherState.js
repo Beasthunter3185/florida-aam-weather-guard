@@ -3,6 +3,118 @@ function finiteNumber(value) {
     Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
+function timestampMs(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
+  if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value)) {
+    const number = Number(value);
+    return number < 1e12 ? number * 1000 : number;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export const REPORT_TYPE_TTL_MS = Object.freeze({
+  metar: 75 * 60000,
+  pirep: 120 * 60000,
+  taf: 6 * 60 * 60000,
+  gairmet: 4 * 60 * 60000,
+  airsigmet: 4 * 60 * 60000,
+});
+
+export function classifyReportTiming(report = {}, effectiveTime = Date.now()) {
+  const products = (report.sourceProducts || report.products || [
+    report.product,
+  ]).filter(Boolean).map((product) => String(product).toLowerCase());
+  const observedProduct = products.find((product) =>
+    product === "metar" || product === "pirep" || product.includes("pilot_report")
+  );
+  const forecastProduct = products.find((product) =>
+    ["taf", "gairmet", "airsigmet"].includes(product)
+  );
+  const isModeled =
+    report.origin === "user-placed" ||
+    products.includes("user-placed") ||
+    report.modeled === true;
+  const reportClass = isModeled
+    ? "modeled"
+    : observedProduct
+      ? "observed"
+      : "forecast";
+  const sourceLabel = isModeled
+    ? "Forecast / Modeled"
+    : reportClass === "observed"
+      ? "Observed (Past/Current)"
+      : "Forecast / Advisory";
+  const reportedAtMs = timestampMs(
+    report.observedAt ?? report.observedIso ?? report.reportedAt ?? report.issuedAt
+  );
+  const validFromMs = timestampMs(report.validFrom);
+  let validToMs = timestampMs(report.validTo ?? report.expiresAt);
+  if (validToMs === null && reportedAtMs !== null) {
+    const ttlMs = isModeled
+      ? 90 * 60000
+      : REPORT_TYPE_TTL_MS[observedProduct || forecastProduct] ?? 120 * 60000;
+    validToMs = reportedAtMs + ttlMs;
+  }
+  const effectiveMs = timestampMs(effectiveTime) ?? Date.now();
+  const ageMs = reportedAtMs === null ? null : Math.max(0, effectiveMs - reportedAtMs);
+  const ageMinutes = ageMs === null ? null : Math.floor(ageMs / 60000);
+  const expiresInMinutes = validToMs === null
+    ? null
+    : Math.ceil((validToMs - effectiveMs) / 60000);
+  const notStarted = validFromMs !== null && effectiveMs < validFromMs;
+  const expired = validToMs !== null && effectiveMs > validToMs;
+  const aging =
+    !expired &&
+    !notStarted &&
+    validToMs !== null &&
+    expiresInMinutes <= 30;
+  return {
+    reportClass,
+    sourceLabel,
+    sourceType:
+      reportClass === "observed"
+        ? "observed"
+        : reportClass === "modeled"
+          ? "modeled"
+          : "forecast",
+    reportedAt: reportedAtMs === null ? null : new Date(reportedAtMs).toISOString(),
+    validFrom: validFromMs === null ? null : new Date(validFromMs).toISOString(),
+    validTo: validToMs === null ? null : new Date(validToMs).toISOString(),
+    ageMinutes,
+    expiresInMinutes,
+    expired,
+    notStarted,
+    aging,
+    visible: !expired && !notStarted,
+  };
+}
+
+export function annotateHazardReport(hazard, effectiveTime = Date.now()) {
+  return {
+    ...hazard,
+    ...classifyReportTiming(hazard, effectiveTime),
+  };
+}
+
+export function classifyModeledCellTiming(
+  cell = {},
+  simulationMinute = 0,
+  referenceTime = Date.now()
+) {
+  const referenceMs = timestampMs(referenceTime) ?? Date.now();
+  const startMinute = Math.max(0, finiteNumber(cell.startMinute) ?? 0);
+  const durationMinutes = Math.max(1, finiteNumber(cell.durationMinutes) ?? 30);
+  return classifyReportTiming({
+    ...cell,
+    origin: "user-placed",
+    modeled: true,
+    validFrom: new Date(referenceMs + startMinute * 60000).toISOString(),
+    validTo: new Date(referenceMs + (startMinute + durationMinutes) * 60000).toISOString(),
+  }, referenceMs + Math.max(0, finiteNumber(simulationMinute) ?? 0) * 60000);
+}
+
 export function verticalClearanceFt(ceilingFt, cruiseAltitudeFt) {
   const ceiling = finiteNumber(ceilingFt);
   const altitude = finiteNumber(cruiseAltitudeFt);
@@ -92,7 +204,12 @@ export function classifyHazardAltitude({
   }
   let appliesAtAltitude = null;
   let relation = "unknown";
-  let relevance = "Altitude relevance unknown — vertical extent not reported";
+  let relevance = "Potentially relevant at your cruise altitude — vertical extent not reported; verify";
+  if (minimum !== null && maximum === null) {
+    relevance = "Potentially relevant at your cruise altitude — top not reported; verify";
+  } else if (minimum === null && maximum !== null) {
+    relevance = "Potentially relevant at your cruise altitude — base not reported; verify";
+  }
   if (minimum !== null && cruiseFt < minimum) {
     appliesAtAltitude = false;
     relation = "above-cruise";
@@ -141,10 +258,14 @@ export function annotateHazardAltitude(
 
 export function annotateHazardsForAltitude(
   hazards = [],
-  cruiseAltitudeFt = 1500
+  cruiseAltitudeFt = 1500,
+  effectiveTime = Date.now()
 ) {
   return hazards.map((hazard) =>
-    annotateHazardAltitude(hazard, cruiseAltitudeFt)
+    annotateHazardReport(
+      annotateHazardAltitude(hazard, cruiseAltitudeFt),
+      effectiveTime
+    )
   );
 }
 

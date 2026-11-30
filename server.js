@@ -3,6 +3,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { FLORIDA_AIRPORTS, getAirport } from "./data/floridaAirports.js";
+import { CANNED_SCENARIOS } from "./data/cannedScenarios.js";
 import {
   assessDataFreshness,
   assessObservationCoverage,
@@ -139,12 +140,14 @@ app.get("/api/health", (req, res) => {
     status: "online",
     service: "Florida AAM Weather Risk Guard (Node.js + HTML)",
     available_aircraft: Object.keys(AIRCRAFT_PRESETS),
-    aircraft_catalog: Object.entries(AIRCRAFT_PRESETS).map(([key, aircraft]) => ({
-      key,
-      name: aircraft.name,
-      rating: aircraft.rating || (aircraft.ifr_certified ? "IFR" : "VFR"),
-      aircraft,
-    })),
+    aircraft_catalog: Object.entries(AIRCRAFT_PRESETS)
+      .map(([key, aircraft]) => ({
+        key,
+        name: aircraft.name,
+        rating: aircraft.rating || (aircraft.ifr_certified ? "IFR" : "VFR"),
+        aircraft,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
     aircraft_resilience: Object.fromEntries(
       Object.entries(AIRCRAFT_PRESETS).map(([key, aircraft]) => [
         key,
@@ -186,7 +189,13 @@ app.get("/api/live-zones", async (req, res) => {
 });
 
 app.get("/api/airports", (req, res) => {
-  res.json({ airports: Object.values(FLORIDA_AIRPORTS) });
+  res.json({
+    airports: Object.values(FLORIDA_AIRPORTS)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  });
+});
+app.get("/api/canned-scenarios", (req, res) => {
+  res.json({ scenarios: CANNED_SCENARIOS });
 });
 
 function compactGridTimeline(gridTimeline) {
@@ -243,6 +252,7 @@ app.get("/api/weather-state", async (req, res) => {
         placedWeatherEvents = [];
       }
     }
+    if (mode === "live") placedWeatherEvents = [];
     let customAircraft = null;
     if (typeof req.query.custom_aircraft === "string") {
       try {
@@ -519,6 +529,7 @@ app.post("/api/assess", async (req, res) => {
   let effectiveWeatherEvents = Array.isArray(weather_events)
     ? weather_events.slice()
     : [];
+  if (storm_preset === "live") effectiveWeatherEvents = [];
 
   if (usesLiveZones) {
     try {
@@ -651,7 +662,7 @@ app.post("/api/assess", async (req, res) => {
         alternate: cleanAlternate ? getAirport(cleanAlternate) : null,
         metarsByStation: {},
         liveMode: false,
-        weatherEventCount: weather_events.length,
+        weatherEventCount: effectiveWeatherEvents.length,
       });
       const maneuvers = classifyHoldingAndManeuvers({
         aircraft,
@@ -816,7 +827,7 @@ app.post("/api/assess", async (req, res) => {
         : null,
     candidateAirports: airportEvaluations,
     liveMode: usesLiveZones,
-    weatherEventCount: weather_events.length,
+    weatherEventCount: effectiveWeatherEvents.length,
   });
   const maneuverClassification = classifyHoldingAndManeuvers({
     aircraft,

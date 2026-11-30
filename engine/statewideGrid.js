@@ -4,7 +4,11 @@ import {
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { evaluateLowAltitudeBand } from "./riskEngine.js";
 import { classifyCloudAltitudeBand } from "./cloudAndHazardLayers.js";
-import { classifyHazardAltitude, verticalClearanceFt } from "./weatherState.js";
+import {
+  classifyHazardAltitude,
+  classifyReportTiming,
+  verticalClearanceFt,
+} from "./weatherState.js";
 
 function timestampMs(value) {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
@@ -212,7 +216,11 @@ export function generateStatewideGrid({
   const validPireps = pireps.filter(
     (pirep) =>
       typeof pirep.lat === "number" &&
-      typeof pirep.lon === "number"
+      typeof pirep.lon === "number" &&
+      !classifyReportTiming(
+        { sourceProducts: ["pirep"], observedAt: pirep.observedAt },
+        now
+      ).expired
   );
   const timeline = [];
 
@@ -323,6 +331,10 @@ export function generateStatewideGrid({
 
       let nearestPirep = null;
       for (const pirep of validPireps) {
+        if (classifyReportTiming(
+          { sourceProducts: ["pirep"], observedAt: pirep.observedAt },
+          arrivalMs
+        ).expired) continue;
         if (
           distanceNm(point, pirep) <= 25
         ) {

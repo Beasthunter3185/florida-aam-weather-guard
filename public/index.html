@@ -24,7 +24,7 @@
     * { box-sizing: border-box; }
     html, body, #app, main, .map-timeline-layout {
       max-width: 100vw;
-      overflow-x: hidden;
+      overflow-x: clip;
       box-sizing: border-box;
     }
     body {
@@ -237,7 +237,8 @@
       order: -1;
     }
     .drawer-content {
-      padding: 0.65rem;
+      padding: 0.85rem;
+      line-height: 1.5;
       box-sizing: border-box;
       min-width: 0;
       overflow-x: hidden;
@@ -253,6 +254,7 @@
     }
     .drawer-edge-tab {
       position: absolute;
+      margin: 0;
       top: 30%;
       z-index: 1300;
       min-height: 44px;
@@ -355,20 +357,58 @@
       top: 1rem;
       z-index: 700;
       max-width: 320px;
-      padding: 0.65rem 0.75rem;
+      padding: 0.85rem 1rem;
       border: 1px solid #94b4d1;
       border-radius: 12px;
       background: rgba(248, 250, 252, 0.96);
       box-shadow: 0 8px 24px rgba(15, 41, 74, 0.18);
       color: #0f294a;
       font-size: 0.82rem;
-      line-height: 1.45;
+      line-height: 1.55;
       touch-action: none;
       cursor: grab;
       user-select: none;
     }
     .weather-probe-readout.dragging {
       cursor: grabbing;
+    }
+    .map-detail-panel {
+      position: absolute;
+      top: 5.5rem;
+      right: 1rem;
+      z-index: 1350;
+      width: min(390px, calc(100% - 2rem));
+      max-height: min(520px, calc(100% - 7rem));
+      overflow: auto;
+      padding: 1rem 1.1rem;
+      border: 1px solid #75b7e7;
+      border-radius: 12px;
+      background: rgba(248, 251, 255, 0.98);
+      box-shadow: 0 12px 32px rgba(15, 41, 74, 0.26);
+      line-height: 1.5;
+    }
+    .map-detail-panel header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.65rem;
+    }
+    .map-detail-panel header button {
+      flex: 0 0 auto;
+      margin: 0;
+      padding: 0.25rem 0.55rem;
+      border-radius: 999px;
+      font-size: 1rem;
+    }
+    .map-detail-content {
+      white-space: pre-line;
+    }
+    .leaflet-tooltip.hazard-detail-tooltip {
+      max-width: min(320px, 85vw);
+      padding: 0.75rem 0.9rem;
+      line-height: 1.5;
+      white-space: normal;
     }
     .leaflet-control-zoom.hud-draggable {
       position: absolute;
@@ -398,10 +438,10 @@
       overflow-y: auto;
     }
     .event-list {
-      margin-top: 0.65rem;
+      margin-top: 0.8rem;
       display: flex;
       flex-direction: column;
-      gap: 0.45rem;
+      gap: 0.65rem;
     }
     .event-item {
       display: flex;
@@ -410,7 +450,7 @@
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 6px;
-      padding: 0.45rem 0.7rem;
+      padding: 0.65rem 0.8rem;
       font-size: 0.9rem;
     }
     .sim-bar {
@@ -451,6 +491,7 @@
       border: 1px solid #c6d9eb;
       border-left: 4px solid #2585c2;
       border-radius: 8px;
+      box-shadow: 0 7px 22px rgba(15, 41, 74, 0.14);
     }
     .briefing-output h3 {
       margin: 0.25rem 0 0.5rem;
@@ -464,7 +505,7 @@
     .frat-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 0.65rem;
+      gap: 0.85rem;
       margin-top: 0.5rem;
     }
     .frat-card,
@@ -472,7 +513,41 @@
       background: #ffffff;
       border: 1px solid #c6d9eb;
       border-radius: 8px;
-      padding: 0.7rem 0.8rem;
+      padding: 0.85rem 1rem;
+      line-height: 1.5;
+    }
+    .consumer-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      border: 1px solid #93c5fd;
+      border-radius: 999px;
+      padding: 0.2rem 0.55rem;
+      background: #eff6ff;
+      color: #1e3a5f;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .consumer-badge.safe { border-color: #86efac; background: #f0fdf4; color: #166534; }
+    .consumer-badge.caution { border-color: #fde047; background: #fefce8; color: #854d0e; }
+    .consumer-badge.locked { border-color: #cbd5e1; background: #f1f5f9; color: #475569; }
+    .weather-editor-locked {
+      opacity: 0.64;
+      filter: grayscale(0.25);
+    }
+    .weather-editor-active {
+      box-shadow: 0 0 0 3px rgba(37, 133, 194, 0.24);
+    }
+    .event-item.selected {
+      border-color: #2585c2;
+      box-shadow: 0 0 0 2px rgba(37, 133, 194, 0.18);
+    }
+    #selectedCellEditor {
+      margin-top: 0.8rem;
+      padding: 0.85rem;
+      border: 1px solid #93c5fd;
+      border-radius: 9px;
+      background: #f8fbff;
     }
     .frat-status,
     .bucket {
@@ -496,9 +571,9 @@
       flex-wrap: wrap;
       margin: 0.75rem 0;
       position: sticky;
-      top: 0;
-      z-index: 1200;
-      padding: 0.5rem;
+      top: 0.35rem;
+      z-index: 1450;
+      padding: 0.6rem 0.7rem;
       background: #ffffff;
       border: 1px solid #c6d9eb;
       border-radius: 8px;
@@ -804,6 +879,9 @@
       <button type="button" id="overlapDemoBtn">Overlapping Cells Demo</button>
       <button type="button" id="threeCellDemoBtn">Three-Cell Mixed Demo</button>
     </div>
+    <div id="cannedScenarioButtons" class="pick-row" aria-label="Calm baseline canned scenarios">
+      <span class="consumer-badge">Calm-baseline test scenarios:</span>
+    </div>
   </div>
   <div id="quickStatusPill" class="quick-status-pill">
     <button type="button" id="quickPlayPauseBtn">Play</button>
@@ -878,6 +956,7 @@
           <option value="hybrid">Hybrid: Live Zones + Custom Weather Events</option>
           <option value="calm">Calm Baseline + Custom Weather Events</option>
         </select>
+        <span id="weatherModeStatus" class="consumer-badge locked">Live data · custom cells locked</span>
       </label>
 
       <label>
@@ -1006,10 +1085,16 @@
     <div class="panel" id="weatherBuilderPanel">
       <div class="panel-header">
         <strong>Moving Weather Event Builder (Uniform vs. Epicenter Falloff)</strong>
-        <button type="button" id="toggleWeatherBuilderBtn">Hide Weather Builder</button>
+        <div>
+          <span id="weatherEditStatus" class="consumer-badge locked">Map navigation active</span>
+          <button type="button" id="toggleWeatherBuilderBtn">Hide Weather Builder</button>
+        </div>
       </div>
 
       <div id="weatherBuilderBody">
+        <div id="weatherEditLockNote" class="hint">
+          Live-only mode uses inferred weather; custom weather-cell editing is locked.
+        </div>
         <div class="hint">
           Localized cells take priority over nearby ground METAR stations. Choose <strong>Uniform</strong> or <strong>Epicenter Falloff</strong> (darkest/strongest at the center, progressively lighter/weaker toward the edge), plus optional custom wind speed (kt). <strong>Skirt</strong> arcs around one cell; <strong>Thread</strong> passes through a modeled gap; <strong>Preemptive Route</strong> pathfinds around multiple cells while favoring progress toward the destination. Candidate routes use a simplified 10-minute moving-cell lookahead. These estimates are illustrative, not forecasts or real-world safety guidance.
         </div>
@@ -1083,12 +1168,24 @@
             End Radius (NM, for Cone)
             <input type="number" id="ev_end_radius" value="8" min="1" max="50" step="1" />
           </label>
+
+          <label data-help-tooltip="Lowest altitude where this weather cell is active.">
+            Minimum Altitude (ft MSL)
+            <input type="number" id="ev_min_alt_ft" value="0" min="0" max="45000" step="500" />
+          </label>
+
+          <label data-help-tooltip="Highest altitude where this weather cell is active.">
+            Maximum Altitude (ft MSL)
+            <input type="number" id="ev_max_alt_ft" value="12000" min="0" max="45000" step="500" />
+          </label>
         </div>
 
         <div class="pick-row">
           <button type="button" id="placeEventBtn" data-help-tooltip="Start placing the selected weather cell by clicking the map. Drag its endpoint to adjust the modeled heading and speed.">Place Weather Cell on Map</button>
+          <button type="button" id="editCellsBtn" aria-pressed="false">Edit Cells</button>
           <button type="button" id="clearEventsBtn" data-help-tooltip="Remove all custom weather cells from the map and event list.">Clear Custom Cells</button>
         </div>
+        <div id="selectedCellEditor" class="hidden" aria-live="polite"></div>
       </div>
 
       <div id="eventList" class="event-list">
@@ -1106,8 +1203,20 @@
             Airports &amp; zones
           </label>
           <label class="inline-check">
-            <input type="checkbox" id="showWeatherToggle" checked />
-            Weather cells (live + placed)
+            <input type="checkbox" id="showObservedToggle" />
+            Observed Reports
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="showForecastToggle" />
+            Forecast Advisories
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="showModeledToggle" />
+            Custom / Modeled Cells
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" id="hideStaleToggle" checked />
+            Hide Expired Reports
           </label>
           <label class="inline-check">
             <input type="checkbox" id="showCloudToggle" />
@@ -1117,12 +1226,20 @@
             <input type="checkbox" id="showCorridorToggle" checked />
             Statewide / Corridor risk shading
           </label>
+          <button type="button" id="clearCanvasBtn" title="Clear flight trails and maneuver overlays, and restart playback without changing your setup.">Clear Canvas</button>
           <button type="button" id="resetFloatingControlsBtn">Reset Controls</button>
         </div>
       </div>
     </div>
     <div class="map-timeline-layout">
     <div id="map" aria-label="Florida AAM corridor map"></div>
+    <section id="mapDetailPanel" class="map-detail-panel hidden" role="dialog" aria-modal="false" aria-labelledby="mapDetailTitle">
+      <header>
+        <strong id="mapDetailTitle">Map detail</strong>
+        <button type="button" id="closeMapDetailBtn" aria-label="Close detail">×</button>
+      </header>
+      <div id="mapDetailContent" class="map-detail-content"></div>
+    </section>
     <div id="weatherProbeReadout" class="weather-probe-readout">
       Weather Probe · Central Florida · Waiting for conditions
     </div>
@@ -1257,6 +1374,8 @@
   <script type="module">
     import {
       annotateHazardAltitude,
+      annotateHazardReport,
+      classifyModeledCellTiming,
       evaluateAltitudeWeatherRisk,
       evaluatePlaybackPrompt,
       verticalClearanceFt,
@@ -1319,6 +1438,39 @@
     const originSelect = document.getElementById("origin_preset");
     const destSelect = document.getElementById("destination_preset");
     const airportCatalogByCode = {};
+    function sortSelectOptions(select, specialValues = []) {
+      const selected = select.value;
+      const normal = Array.from(select.options).filter((option) => !specialValues.includes(option.value));
+      const special = Array.from(select.options).filter((option) => specialValues.includes(option.value));
+      normal.sort((a, b) => a.textContent.trim().localeCompare(b.textContent.trim()));
+      select.replaceChildren(...normal, ...special);
+      if (Array.from(select.options).some((option) => option.value === selected)) {
+        select.value = selected;
+      }
+    }
+
+    function enableSelectTypeahead(select) {
+      if (!select || select.dataset.typeaheadEnabled) return;
+      let prefix = "";
+      let timer = null;
+      select.dataset.typeaheadEnabled = "true";
+      select.addEventListener("keydown", (event) => {
+        if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
+        clearTimeout(timer);
+        prefix += event.key.toLowerCase();
+        const options = Array.from(select.options).filter((option) => !option.disabled);
+        const next =
+          options.find((option) => option.textContent.trim().toLowerCase().startsWith(prefix)) ||
+          options.find((option) => option.textContent.trim().toLowerCase().startsWith(event.key.toLowerCase()));
+        if (next) {
+          event.preventDefault();
+          select.value = next.value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        timer = window.setTimeout(() => { prefix = ""; }, 700);
+      });
+    }
+
     async function loadFloridaAirportCatalog() {
       const response = await fetch("/api/airports");
       if (!response.ok) {
@@ -1362,11 +1514,17 @@
           stationSelect.appendChild(option);
         }
       }
+      sortSelectOptions(originSelect, ["CUSTOM"]);
+      sortSelectOptions(destSelect, ["CUSTOM"]);
+      sortSelectOptions(alternateSelect, [""]);
+      sortSelectOptions(stationSelect);
+      [originSelect, destSelect, alternateSelect, stationSelect].forEach(enableSelectTypeahead);
     }
 
     loadFloridaAirportCatalog().catch((error) => {
       console.error("Could not load the Florida airport catalog:", error);
     });
+    [originSelect, destSelect, alternateSelect, stationSelect].forEach(enableSelectTypeahead);
     const pickOriginBtn = document.getElementById("pickOriginBtn");
     const pickDestBtn = document.getElementById("pickDestBtn");
     const toggleWeatherBuilderBtn = document.getElementById("toggleWeatherBuilderBtn");
@@ -1379,9 +1537,17 @@
     const evDurationInput = document.getElementById("ev_duration");
     const evStartRadiusInput = document.getElementById("ev_start_radius");
     const evEndRadiusInput = document.getElementById("ev_end_radius");
+    const evMinAltInput = document.getElementById("ev_min_alt_ft");
+    const evMaxAltInput = document.getElementById("ev_max_alt_ft");
     const simStepSelect = document.getElementById("sim_step_minutes");
     const placeEventBtn = document.getElementById("placeEventBtn");
+    const editCellsBtn = document.getElementById("editCellsBtn");
     const clearEventsBtn = document.getElementById("clearEventsBtn");
+    const selectedCellEditor = document.getElementById("selectedCellEditor");
+    const weatherEditStatus = document.getElementById("weatherEditStatus");
+    const weatherEditLockNote = document.getElementById("weatherEditLockNote");
+    const weatherModeStatus = document.getElementById("weatherModeStatus");
+    const cannedScenarioButtons = document.getElementById("cannedScenarioButtons");
     const originCoordsEl = document.getElementById("originCoords");
     const destCoordsEl = document.getElementById("destCoords");
     const routeLegReadout = document.getElementById("routeLegReadout");
@@ -1441,7 +1607,10 @@
     const aircraftRatingProfile = document.getElementById("aircraftRatingProfile");
     const cruiseAltitudeProfile = document.getElementById("cruiseAltitudeProfile");
     const showAirportsToggle = document.getElementById("showAirportsToggle");
-    const showWeatherToggle = document.getElementById("showWeatherToggle");
+    const showObservedToggle = document.getElementById("showObservedToggle");
+    const showForecastToggle = document.getElementById("showForecastToggle");
+    const showModeledToggle = document.getElementById("showModeledToggle");
+    const hideStaleToggle = document.getElementById("hideStaleToggle");
     const showCloudToggle = document.getElementById("showCloudToggle");
     const showCorridorToggle = document.getElementById("showCorridorToggle");
     const hoverHelpTooltip = document.createElement("div");
@@ -1557,6 +1726,26 @@
         return "Why: battery reserve margin";
       }
       return "Why: combined modeled weather limits";
+    }
+
+    function uniqueWhyLines(...reasons) {
+      const unique = new Map();
+      for (const reason of reasons) {
+        const text = String(reason || "").trim().replace(/^(?:why:\s*)+/i, "").trim();
+        if (text && !unique.has(text.toLowerCase())) {
+          unique.set(text.toLowerCase(), `Why: ${text}`);
+        }
+      }
+      return [...unique.values()];
+    }
+
+    function formatHazardVerticalBand(zone) {
+      const hasBase = zone.minAltFt !== null && zone.minAltFt !== undefined;
+      const hasTop = zone.maxAltFt !== null && zone.maxAltFt !== undefined;
+      if (hasBase && hasTop) return `${zone.minAltFt}–${zone.maxAltFt} ft`;
+      if (hasBase) return `Base ${zone.minAltFt} ft; top not reported`;
+      if (hasTop) return `Top ${zone.maxAltFt} ft; base not reported`;
+      return "Not reported — verify around your cruise altitude";
     }
 
     let hoverHelpTimer = null;
@@ -1798,6 +1987,9 @@
           }
         );
       }
+      entries.sort((a, b) =>
+        formatAircraftOption(a).localeCompare(formatAircraftOption(b))
+      );
 
       aircraftRatingProfile.replaceChildren();
       for (const entry of entries) {
@@ -1817,6 +2009,8 @@
           : savedTop;
       aircraftRatingProfile.value = savedTop;
       aircraftPresetSelect.value = savedFlight;
+      enableSelectTypeahead(aircraftRatingProfile);
+      enableSelectTypeahead(aircraftPresetSelect);
       syncCustomAircraftForm();
       updateAircraftResilienceReadout();
     }
@@ -1931,7 +2125,7 @@
         stepFwdBtn: "Move forward one timeline step.",
         prevEventBtn: "Jump to the previous prompt or hazard event.",
         replayFlightBtn: "Restart at T+0 while keeping the selected setup.",
-        resetFlightBtn: "Reset the active flight and restore the setup defaults.",
+        resetFlightBtn: "Reset playback and the flight path while keeping the selected setup.",
         placeEventBtn: "Place a modeled weather cell on the map.",
         clearEventsBtn: "Remove all custom weather cells.",
         configureAircraftPresetBtn: "Add or edit an aircraft profile.",
@@ -1964,6 +2158,8 @@
     syncCustomAircraftForm();
 
     let lastAssessment = null;
+    let assessmentRequestId = 0;
+    let assessmentInProgress = false;
     let currentWorkspaceMode = "weather";
     let statewideTimeline = [];
     let statewideGridTimeline = [];
@@ -1980,69 +2176,6 @@
         weatherFrameCache.delete(oldest);
       }
     }
-    function prefetchUpcomingWeatherFrames() {
-      if (currentWorkspaceMode !== "weather") return;
-      const mode =
-        stormSelect?.value === "calm"
-          ? "calm"
-          : "live";
-      const aircraftPreset =
-        aircraftRatingProfile?.value ||
-        aircraftPresetSelect?.value ||
-        "regional_ctol";
-      const customAircraft =
-        aircraftPreset === "custom" ||
-        aircraftPreset.startsWith("custom:")
-          ? getCustomAircraftByValue(aircraftPreset) ||
-            (aircraftPreset === "custom"
-              ? {
-                  name: document.getElementById("custom_aircraft_name").value,
-                  rating: document.getElementById("custom_rating_profile").value,
-                  max_gust_kt: Number(document.getElementById("custom_max_gust_kt").value),
-                  max_crosswind_kt: Number(document.getElementById("custom_max_crosswind_kt").value),
-                  cruise_speed_kt: Number(document.getElementById("custom_cruise_speed_kt").value),
-                  battery_range_nm: Number(document.getElementById("custom_energy_range_nm").value),
-                  min_reserve_pct: Number(document.getElementById("custom_min_reserve_pct").value),
-                  min_ceiling_ft: Number(document.getElementById("custom_min_ceiling_ft").value),
-                  min_visibility_sm: Number(document.getElementById("custom_min_visibility_sm").value),
-                  ifr_certified: document.getElementById("custom_ifr_certified").checked,
-                }
-              : null)
-          : null;
-      const customParam = customAircraft
-        ? `&custom_aircraft=${encodeURIComponent(JSON.stringify(customAircraft))}`
-        : "";
-      const placedParam =
-        `&weather_events=${encodeURIComponent(JSON.stringify(weatherEvents))}`;
-      for (
-        let minute = currentSimMinute + 1;
-        minute <= 90 && minute <= currentSimMinute + 3;
-        minute += 1
-      ) {
-        const frameCacheKey = JSON.stringify({
-          mode,
-          aircraftPreset,
-          customAircraft,
-          weatherEvents,
-          minute,
-          cruiseAltitude:
-            cruiseAltitudeProfile?.value || "1500",
-          gridSpacing: GRID_SPACING_DEG,
-        });
-        if (weatherFrameCache.has(frameCacheKey)) continue;
-        fetch(
-          `/api/weather-state?mode=${encodeURIComponent(mode)}&aircraft_preset=${encodeURIComponent(aircraftPreset)}&cruise_altitude_ft=${encodeURIComponent(cruiseAltitudeProfile?.value || "1500")}&minute=${minute}&grid_spacing=${GRID_SPACING_DEG}${customParam}${placedParam}`
-        )
-          .then((response) =>
-            response.ok ? response.json() : null
-          )
-          .then((payload) => {
-            if (payload) retainWeatherFrames(frameCacheKey, payload);
-          })
-          .catch(() => {});
-      }
-    }
-
     function normalizeCompactGridFrame(frame) {
       if (
         !frame ||
@@ -2093,6 +2226,12 @@
     let weatherProbePoint = { lat: 28.15, lon: -81.65 };
     let vocabularyMode = "plain";
     function setWorkspaceMode(mode) {
+      const nextMode = mode === "flight" ? "flight" : "weather";
+      const modeChanged = currentWorkspaceMode !== nextMode;
+      if (modeChanged) {
+        cancelPendingAssessment();
+        map.closePopup();
+      }
       stopPlayback();
       pendingPrompt = null;
       pausedForPrompt = false;
@@ -2100,7 +2239,8 @@
       setPickMode(null);
       currentSimMinute = 0;
       timeSlider.value = 0;
-      currentWorkspaceMode = mode === "flight" ? "flight" : "weather";
+      currentWorkspaceMode = nextMode;
+      if (modeChanged) resetFlightToStart();
       weatherModeBtn.classList.toggle(
         "active-mode",
         currentWorkspaceMode === "weather"
@@ -2184,7 +2324,9 @@
             Number(lastAssessment.simulation.total_flight_minutes) || 60;
           timeSlider.disabled = false;
           playSimBtn.disabled = false;
-          updateAircraftMarkerAtTime(0, false);
+          resetFlightBtn.disabled = false;
+          replayFlightBtn.disabled = false;
+          if (!modeChanged) updateAircraftMarkerAtTime(0, false);
         } else {
           timeSlider.disabled = true;
           playSimBtn.disabled = true;
@@ -2239,7 +2381,6 @@
           aircraftPreset,
           customAircraft,
           weatherEvents,
-          minute: currentSimMinute,
           cruiseAltitude:
             cruiseAltitudeProfile?.value || "1500",
           gridSpacing: GRID_SPACING_DEG,
@@ -2256,6 +2397,9 @@
           statewideInferredHazardZones = Array.isArray(
             cachedPayload.inferredHazardZones
           ) ? cachedPayload.inferredHazardZones : [];
+          statewideAircraftCatalogTimeline = Array.isArray(
+            cachedPayload.aircraftCatalogTimeline
+          ) ? cachedPayload.aircraftCatalogTimeline : [];
           renderStatewideMinute(currentSimMinute);
           return;
         }
@@ -2264,7 +2408,7 @@
             aircraftPreset
           )}&cruise_altitude_ft=${encodeURIComponent(
             cruiseAltitudeProfile?.value || "1500"
-          )}&minute=${encodeURIComponent(currentSimMinute)}&grid_spacing=${GRID_SPACING_DEG}${customParam}${placedParam}`
+          )}&grid_spacing=${GRID_SPACING_DEG}${customParam}${placedParam}`
         );
         if (!response.ok) {
           throw new Error(`Statewide weather request failed (HTTP ${response.status}).`);
@@ -2272,7 +2416,6 @@
         const payload = await response.json();
         const requestKey = JSON.parse(frameCacheKey);
         if (statewideWeatherReloadQueued ||
-            requestKey.minute !== currentSimMinute ||
             requestKey.cruiseAltitude !== (cruiseAltitudeProfile?.value || "1500") ||
             requestKey.aircraftPreset !== (aircraftRatingProfile?.value || aircraftPresetSelect?.value || "regional_ctol") ||
             requestKey.mode !== (stormSelect?.value === "calm" ? "calm" : "live") ||
@@ -2303,7 +2446,6 @@
         );
         renderStatewideMinute(currentSimMinute);
         retainWeatherFrames(frameCacheKey, payload);
-        prefetchUpcomingWeatherFrames();
       } catch (error) {
         stepSummary.textContent =
           `Statewide forecast unavailable: ${error.message}`;
@@ -2314,6 +2456,26 @@
           loadStatewideWeather();
         }
       }
+
+    }
+
+    function isStatewideFrameReady(minute) {
+      return statewideTimeline.some((entry) => entry.time_minute === minute) &&
+        statewideGridTimeline.some((entry) => entry.time_minute === minute);
+    }
+
+    async function seekStatewideMinute(minute) {
+      const nextMinute = Math.min(90, Math.max(0, Number(minute) || 0));
+      if (!isStatewideFrameReady(nextMinute)) {
+        await loadStatewideWeather();
+        if (!isStatewideFrameReady(nextMinute)) {
+          timeSlider.value = currentSimMinute;
+          return false;
+        }
+      }
+      currentSimMinute = nextMinute;
+      timeSlider.value = currentSimMinute;
+      return renderStatewideMinute(currentSimMinute);
     }
 
     function updateQuickStatus({
@@ -2430,14 +2592,11 @@
         nearestActive
           ? `${plainDistance(activeDistance)} · ${vocabularyMode === "plain" ? (nearestActive.hazardType || nearestActive.status).replace("convective", "storm/convective") : (nearestActive.hazardType || nearestActive.status)} · ${nearestActive.altitudeRelevance || "Altitude relevance unavailable"}`
           : "None nearby";
-      const hazardWhy =
-        nearestActive?.hazardReason
-          ? `Why: ${nearestActive.hazardReason}`
-          : "";
       const whyText =
         status === "NO-GO" || status === "CAUTION"
           ? primaryRiskWhy(nearestRegion)
           : "";
+      const whyLines = uniqueWhyLines(whyText, nearestActive?.hazardReason);
       const windText =
         `${plainWind(nearestRegion.windKt)} wind · Gust ${plainWind(nearestRegion.gustKt)}`;
       const visibilityText =
@@ -2450,8 +2609,7 @@
         `<strong>${cityName}</strong><br>` +
         `${weatherProbePoint.lat.toFixed(4)}, ${weatherProbePoint.lon.toFixed(4)} · T+${minute}m<br>` +
         `<strong>${status}</strong> · Risk ${nearestRegion.riskScore}/100<br>` +
-        `${whyText ? `<span>${whyText}</span><br>` : ""}` +
-        `${hazardWhy ? `<span>${hazardWhy}</span><br>` : ""}` +
+        `${whyLines.map((reason) => `<span>${reason}</span><br>`).join("")}` +
         `${windText}<br>` +
         `${ceilingText} · ${clearanceText}<br>` +
         `${visibilityText} · <span title="${aviationGlossary.NM}">Active Cell ${nearestActiveText}</span>`;
@@ -2459,8 +2617,7 @@
       weatherPointReadout.innerHTML =
         `Weather Point: <strong>${cityName} · ${weatherProbePoint.lat.toFixed(4)}, ${weatherProbePoint.lon.toFixed(4)}</strong> · ` +
         `<strong>${status}</strong> · Risk ${nearestRegion.riskScore}/100 · T+${minute}m · ` +
-        `${whyText ? `${whyText} · ` : ""}` +
-        `${hazardWhy ? `${hazardWhy} · ` : ""}` +
+        `${whyLines.map((reason) => `${reason} · `).join("")}` +
         `Wind ${windText} · ` +
         `${ceilingText} · ${clearanceText} · ` +
         `${visibilityText} · <span title="${aviationGlossary.NM}">Active Cell ${nearestActiveText}</span> · ` +
@@ -2484,15 +2641,7 @@
           (candidate) => candidate.time_minute === minute
         ) || null;
       if (!frame || !gridFrame) {
-        timeReadout.textContent = `T+${minute}m`;
-        weatherOverlayGroup.clearLayers();
-        cloudLayerGroup.clearLayers();
-        inferredHazardGroup.clearLayers();
-        weatherProbeReadout.textContent = "Weather Probe · Loading conditions";
-        weatherPointReadout.textContent = "Weather Point · Loading conditions";
-        stepSummary.textContent = `Loading weather for T+${minute}m.`;
-        updateQuickStatus({ minute });
-        return;
+        return false;
       }
 
       applyAircraftCatalogForMinute(minute);
@@ -2568,6 +2717,7 @@
         `${frame.corridor.visibilitySm !== null ? ` · Visibility ${frame.corridor.visibilitySm} SM` : ""}`;
       renderInferredHazardZones();
       renderWeatherOverlays();
+      return true;
     }
     weatherModeBtn.addEventListener("click", () => setWorkspaceMode("weather"));
     flightModeBtn.addEventListener("click", () => setWorkspaceMode("flight"));
@@ -2676,7 +2826,10 @@
     let liveMetarsByStation = null;
     let liveMetarsFetchedAt = 0;
     let pickMode = null;
+    let editingWeatherCells = false;
+    let selectedWeatherEventId = null;
     let currentSimMinute = 0;
+    const simulationReferenceTime = Date.now();
     let flightHasStarted = false;
     let isPlaying = false;
     let pausedForPrompt = false;
@@ -2878,12 +3031,13 @@
     function evaluateDynamicStepAtMinute(baseEntry, pos, minute, step) {
       const cruiseAltitudeFt =
         Number(cruiseAltitudeProfile.value) || 1500;
-      const activeSnaps = weatherEvents.map((ev) =>
+      const usableWeatherEvents = customWeatherEditingAllowed() ? weatherEvents : [];
+      const activeSnaps = usableWeatherEvents.map((ev) =>
         getEventSnapshotAtMinute(ev, minute)
       );
       const midMinute = Math.max(0, minute - step / 2);
       const midPosition = pointOnRecordedTrailAtMinute(midMinute) || pos;
-      const midSnaps = weatherEvents.map((ev) =>
+      const midSnaps = usableWeatherEvents.map((ev) =>
         getEventSnapshotAtMinute(ev, midMinute)
       );
 
@@ -2973,8 +3127,8 @@
                 distanceBeforeSegmentNm + segmentDistance * fraction,
             };
           });
-          for (let eventIndex = 0; eventIndex < weatherEvents.length; eventIndex += 1) {
-            const event = weatherEvents[eventIndex];
+          for (let eventIndex = 0; eventIndex < usableWeatherEvents.length; eventIndex += 1) {
+            const event = usableWeatherEvents[eventIndex];
             if (
               hazardCheckSegmentCount !== null &&
               index - 1 >= hazardCheckSegmentCount &&
@@ -3655,7 +3809,13 @@
       // Compare aircraft and weather at matching times to catch between-step crossings.
       const hitting = [];
       activeSnaps.forEach((snap, idx) => {
-        const ev = weatherEvents[idx];
+        const ev = usableWeatherEvents[idx];
+        const altitude = annotateHazardAltitude({
+          hazardType: ev.presetKey === "small" ? "modeled-weather" : "convective",
+          minAltFt: ev.minAltFt,
+          maxAltFt: ev.maxAltFt,
+        }, cruiseAltitudeFt);
+        if (altitude.appliesAtAltitude === false) return;
         const dNow = snap.active ? distanceNmBetween(pos, snap.currentPos) : Infinity;
         const dMid = midSnaps[idx]?.active
           ? distanceNmBetween(midPosition, midSnaps[idx].currentPos)
@@ -3682,7 +3842,7 @@
       if (hitting.length === 0) {
         // Clear of localized cells: keep baseline/zone unless previously had no localized event
         const wasEventDriven = String(baseEntry.weather_source || "").startsWith("event:") &&
-          weatherEvents.some((event) =>
+          usableWeatherEvents.some((event) =>
             baseEntry.active_event_ids?.includes(event.id) ||
             baseEntry.intersecting_event_id === event.id
           );
@@ -3887,7 +4047,7 @@
         ) {
           return false;
         }
-        const currentEvents = weatherEvents.filter((event) =>
+        const currentEvents = usableWeatherEvents.filter((event) =>
           eventIds.includes(event.id)
         );
         if (currentEvents.length === 0) return false;
@@ -4012,6 +4172,41 @@
       boxZoom: true,
       keyboard: true,
     }).setView([27.95, -81.45], 7);
+    const mapDetailPanel = document.getElementById("mapDetailPanel");
+    const mapDetailTitle = document.getElementById("mapDetailTitle");
+    const mapDetailContent = document.getElementById("mapDetailContent");
+    const closeMapDetailBtn = document.getElementById("closeMapDetailBtn");
+
+    function closeMapDetail() {
+      mapDetailPanel.classList.add("hidden");
+      mapDetailContent.replaceChildren();
+      mapDetailTitle.textContent = "Map detail";
+    }
+
+    function openMapDetail(title, detail) {
+      mapDetailTitle.textContent = title;
+      mapDetailContent.replaceChildren();
+      if (detail instanceof Node) {
+        mapDetailContent.append(detail);
+      } else {
+        mapDetailContent.textContent = String(detail || "No additional details are available.");
+      }
+      mapDetailPanel.classList.remove("hidden");
+    }
+
+    closeMapDetailBtn.addEventListener("click", closeMapDetail);
+    mapDetailPanel.addEventListener("click", (event) => event.stopPropagation());
+    document.addEventListener("pointerdown", (event) => {
+      if (
+        !mapDetailPanel.classList.contains("hidden") &&
+        !mapDetailPanel.contains(event.target)
+      ) {
+        closeMapDetail();
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeMapDetail();
+    });
     map.getContainer().addEventListener(
       "wheel",
       (event) => {
@@ -4086,6 +4281,8 @@
           document.getElementById("weatherProbeReadout");
         const layerControls =
           document.getElementById("layerControlsPanel");
+        const detailPanel =
+          document.getElementById("mapDetailPanel");
         if (legendToggle) {
           legendToggle.style.left =
             `${leftOpen ? leftWidth + 15 : 15}px`;
@@ -4120,6 +4317,11 @@
             `${leftWidth + 15}px`;
           layerControls.style.right =
             `${rightWidth + 15}px`;
+        }
+        if (detailPanel) {
+          detailPanel.style.right = `${rightWidth + 15}px`;
+          detailPanel.style.maxWidth =
+            `${Math.max(260, stage.clientWidth - leftWidth - rightWidth - 30)}px`;
         }
       };
       window.updateMapAnchors =
@@ -4595,7 +4797,18 @@
         weight: 1.5,
       })
         .addTo(stationZoneGroup)
-        .bindTooltip(`${code}: ${st.name}`);
+        .bindTooltip(`${code}: ${st.name}`)
+        .on("click", (event) => {
+          if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
+          openMapDetail(
+            `${st.name} (${code})`,
+            `Airport / weather zone\n\n` +
+            `Station: ${code}\n` +
+            `Coordinates: ${Number(st.lat).toFixed(4)}, ${Number(st.lon).toFixed(4)}\n` +
+            `Modeled zone radius: ${st.zoneRadiusNm} NM\n` +
+            `Click outside this panel or use × to close.`
+          );
+        });
 
       stationZoneCircles[code] = circle;
     });
@@ -4607,7 +4820,16 @@
       fillOpacity: 0.9,
     })
       .addTo(map)
-      .bindPopup("Origin");
+      .bindTooltip("Origin · click for route details")
+      .on("click", (event) => {
+        if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
+        openMapDetail(
+          `Origin · ${originPoint.name || originPoint.code}`,
+          `Coordinates: ${originPoint.lat.toFixed(4)}, ${originPoint.lon.toFixed(4)}\n` +
+          `Selected aircraft: ${aircraftRatingProfile.options[aircraftRatingProfile.selectedIndex]?.textContent || "Selected"}\n` +
+          `Cruise altitude: ${Number(cruiseAltitudeProfile.value).toLocaleString()} ft MSL`
+        );
+      });
 
     const destMarker = L.circleMarker([destPoint.lat, destPoint.lon], {
       radius: 8,
@@ -4616,7 +4838,16 @@
       fillOpacity: 0.9,
     })
       .addTo(map)
-      .bindPopup("Destination");
+      .bindTooltip("Destination · click for route details")
+      .on("click", (event) => {
+        if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
+        openMapDetail(
+          `Destination · ${destPoint.name || destPoint.code}`,
+          `Coordinates: ${destPoint.lat.toFixed(4)}, ${destPoint.lon.toFixed(4)}\n` +
+          `Route distance: ${derivedRouteDistanceNm.toFixed(1)} NM\n` +
+          `Heading: ${Math.round(derivedHeadingDeg)}°`
+        );
+      });
 
     const routeLine = L.polyline(
       [
@@ -4713,8 +4944,12 @@
       .bindTooltip("Aircraft (T+0m)", { direction: "top" });
 
     const weatherOverlayGroup = L.layerGroup().addTo(map);
-    const placedWeatherGroup = L.layerGroup().addTo(map);
-    const inferredHazardGroup = L.layerGroup().addTo(map);
+    const placedWeatherGroup = L.layerGroup();
+    const inferredHazardGroup = L.layerGroup();
+    if (showObservedToggle.checked || showForecastToggle.checked) {
+      inferredHazardGroup.addTo(map);
+    }
+    if (showModeledToggle.checked) placedWeatherGroup.addTo(map);
     const cloudLayerGroup = L.layerGroup().addTo(map);
     const corridorOverlayGroup = L.layerGroup().addTo(map);
 
@@ -4805,17 +5040,24 @@
         if (map.hasLayer(stationZoneGroup)) map.removeLayer(stationZoneGroup);
       }
     });
-    showWeatherToggle.addEventListener("change", () => {
-      if (showWeatherToggle.checked) {
+    for (const toggle of [
+      showObservedToggle,
+      showForecastToggle,
+      showModeledToggle,
+      hideStaleToggle,
+    ]) toggle.addEventListener("change", () => {
+      if (showObservedToggle.checked || showForecastToggle.checked) {
         if (!map.hasLayer(inferredHazardGroup)) inferredHazardGroup.addTo(map);
+      } else if (map.hasLayer(inferredHazardGroup)) {
+        map.removeLayer(inferredHazardGroup);
+      }
+      if (showModeledToggle.checked) {
         if (!map.hasLayer(placedWeatherGroup)) placedWeatherGroup.addTo(map);
-      } else {
-        if (map.hasLayer(inferredHazardGroup)) map.removeLayer(inferredHazardGroup);
-        if (map.hasLayer(placedWeatherGroup)) map.removeLayer(placedWeatherGroup);
+      } else if (map.hasLayer(placedWeatherGroup)) {
+        map.removeLayer(placedWeatherGroup);
       }
-      if (currentWorkspaceMode === "weather") {
-        renderStatewideMinute(currentSimMinute);
-      }
+      renderInferredHazardZones();
+      renderWeatherOverlays();
     });
     showCloudToggle.addEventListener("change", () => {
       if (showCloudToggle.checked) {
@@ -4919,7 +5161,7 @@
 
     function resetBranchedFlightState() {
       flightHasStarted = false;
-      setEndpointMarkersVisible(true);
+      setEndpointMarkersVisible(currentWorkspaceMode === "flight");
       extraFlightMinutes = 0;
       airborneHoldMinutesAccum = 0;
       holdReassessmentMinute = null;
@@ -4949,6 +5191,7 @@
       recordTrailPoint(0, { lat: originPoint.lat, lon: originPoint.lon });
       flownTrail = [{ lat: originPoint.lat, lon: originPoint.lon }];
       flownTrailLine.setLatLngs([]);
+      rerouteOverlayGroup.clearLayers();
       routeLine.setLatLngs(activeWaypoints.map((p) => [p.lat, p.lon]));
       destMarker.setLatLng([destPoint.lat, destPoint.lon]);
       destMarker.setPopupContent(
@@ -4956,21 +5199,77 @@
       );
       decisionPromptPanel.classList.add("hidden");
       decisionPromptPanel.innerHTML = "";
+      renderDecisionEventLog();
     }
 
-    resetFlightBtn.addEventListener("click", () => {
-      if (currentWorkspaceMode === "weather") {
-        stopPlayback();
-        currentSimMinute = 0;
-        timeSlider.value = 0;
-        renderStatewideMinute(0);
-        return;
+    function cancelPendingAssessment() {
+      assessmentRequestId += 1;
+      if (assessmentInProgress) {
+        assessmentInProgress = false;
+        lastAssessment = null;
+        output.textContent = "Assessment canceled. Evaluate Flight Risk to run again.";
+        briefingBtn.disabled = true;
+        briefingOutput.textContent = "Run an assessment before generating a briefing.";
+        renderPreflightAndManeuverCards();
+        renderWeatherProductSummary(0);
       }
-      if (!lastAssessment?.simulation?.timeline?.length) return;
+    }
+
+    function resetFlightToStart() {
       resetBranchedFlightState();
       currentSimMinute = 0;
       timeSlider.value = 0;
-      updateAircraftMarkerAtTime(0, false);
+      if (currentWorkspaceMode === "flight" && lastAssessment?.simulation?.timeline?.length) {
+        updateAircraftMarkerAtTime(0, false);
+      } else {
+        aircraftMarker.setLatLng([originPoint.lat, originPoint.lon]);
+        aircraftMarker.setTooltipContent("Aircraft T+0m");
+        timeReadout.textContent = "T+0m";
+        updateQuickStatus({ minute: 0 });
+        if (currentWorkspaceMode === "flight") {
+          stepSummary.textContent = "Run an assessment to use the flight timeline.";
+          flightTelemetryStrip.textContent = "Run an assessment to see flight telemetry.";
+        }
+      }
+      flownTrailLine.setLatLngs([]);
+      rerouteOverlayGroup.clearLayers();
+      pendingPrompt = null;
+      pausedForPrompt = false;
+      previousFlightEntrySnapshot = null;
+      activeDecisionTriggerKey = null;
+      selectedOptionId = null;
+      decisionEventHistory = [];
+      decisionPromptPanel.classList.add("hidden");
+      decisionPromptPanel.innerHTML = "";
+      renderDecisionEventLog();
+    }
+
+    document.getElementById("clearCanvasBtn").addEventListener("click", () => {
+      cancelPendingAssessment();
+      setPickMode(null);
+      map.closePopup();
+      resetFlightToStart();
+      if (currentWorkspaceMode === "weather") {
+        timeSlider.max = 90;
+        renderStatewideMinute(0);
+      } else {
+        const hasTimeline = Boolean(lastAssessment?.simulation?.timeline?.length);
+        timeSlider.disabled = !hasTimeline;
+        playSimBtn.disabled = !hasTimeline;
+        resetFlightBtn.disabled = !hasTimeline;
+        replayFlightBtn.disabled = !hasTimeline;
+      }
+    });
+
+    resetFlightBtn.addEventListener("click", () => {
+      cancelPendingAssessment();
+      setPickMode(null);
+      map.closePopup();
+      resetFlightToStart();
+      if (currentWorkspaceMode === "weather") {
+        timeSlider.max = 90;
+        renderStatewideMinute(0);
+      }
     });
 
     function renderDecisionEventLog() {
@@ -5072,14 +5371,15 @@
         }
         playTimerId = setTimeout(async () => {
           if (!isPlaying) return;
-          if (statewideWeatherLoading) {
+          const nextMinute = Math.min(maxMin, currentSimMinute + 1);
+          if (!isStatewideFrameReady(nextMinute)) {
+            await loadStatewideWeather();
             scheduleNextPlayStep();
             return;
           }
-          currentSimMinute = Math.min(maxMin, currentSimMinute + 1);
+          currentSimMinute = nextMinute;
           timeSlider.value = currentSimMinute;
           renderStatewideMinute(currentSimMinute);
-          await loadStatewideWeather();
           if (isPlaying) scheduleNextPlayStep();
         }, Math.max(25, Math.round(100 / (Number(weatherPlaybackSpeed?.value) || 1))));
         return;
@@ -5213,6 +5513,7 @@
 
     stormSelect.addEventListener("change", () => {
       stopPlayback();
+      syncWeatherModeGate();
       liveMetarsByStation = null;
       liveMetarsFetchedAt = 0;
       const activeZone =
@@ -5222,6 +5523,7 @@
       refreshLiveZonesVisuals(activeZone);
       loadStatewideWeather();
     });
+    syncWeatherModeGate();
     stationSelect.addEventListener("change", () => {
       refreshLiveZonesVisuals(stationSelect.value);
     });
@@ -5470,11 +5772,70 @@
       map.getContainer().style.cursor = pickMode ? "crosshair" : "";
     }
 
+    function customWeatherEditingAllowed() {
+      return stormSelect.value !== "live";
+    }
+
+    function setWeatherEditMode(enabled) {
+      editingWeatherCells = Boolean(enabled) && customWeatherEditingAllowed();
+      if (editingWeatherCells) {
+        setPickMode(null);
+        if (!showModeledToggle.checked) {
+          showModeledToggle.checked = true;
+          showModeledToggle.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else {
+        selectedWeatherEventId = null;
+      }
+      editCellsBtn.classList.toggle("active-pick", editingWeatherCells);
+      editCellsBtn.setAttribute("aria-pressed", editingWeatherCells ? "true" : "false");
+      weatherEditStatus.className =
+        `consumer-badge ${editingWeatherCells ? "caution" : customWeatherEditingAllowed() ? "" : "locked"}`;
+      weatherEditStatus.textContent =
+        editingWeatherCells
+          ? "Editing active · drag a cell"
+          : customWeatherEditingAllowed()
+            ? "Map navigation active"
+            : "Custom editing locked";
+      renderEventList();
+      renderWeatherOverlays();
+    }
+
+    function syncWeatherModeGate() {
+      const allowed = customWeatherEditingAllowed();
+      weatherBuilderBody.querySelectorAll("input, select, button").forEach((control) => {
+        control.disabled = !allowed;
+      });
+      toggleWeatherBuilderBtn.disabled = false;
+      weatherEditLockNote.textContent = allowed
+        ? "Custom weather editing is enabled. Use Edit Cells before dragging an existing cell."
+        : "Live-only baseline: inferred weather remains visible when enabled, but custom cells cannot be edited or scored in this mode.";
+      document.getElementById("weatherBuilderPanel").classList.toggle("weather-editor-locked", !allowed);
+      weatherModeStatus.className = `consumer-badge ${allowed ? "safe" : "locked"}`;
+      weatherModeStatus.textContent = allowed
+        ? "Custom scenarios enabled"
+        : "Live data · custom cells locked";
+      if (!allowed) setWeatherEditMode(false);
+      weatherEditStatus.className = `consumer-badge ${allowed ? "" : "locked"}`;
+      weatherEditStatus.textContent = allowed && !editingWeatherCells
+        ? "Map navigation active"
+        : allowed ? "Editing active · drag a cell" : "Custom editing locked";
+    }
+
     pickOriginBtn.addEventListener("click", () => setPickMode("origin"));
     pickDestBtn.addEventListener("click", () => setPickMode("destination"));
-    placeEventBtn.addEventListener("click", () => setPickMode("weather"));
+    placeEventBtn.addEventListener("click", () => {
+      if (!customWeatherEditingAllowed()) return;
+      setWeatherEditMode(false);
+      setPickMode("weather");
+    });
+    editCellsBtn.addEventListener("click", () => {
+      setWeatherEditMode(!editingWeatherCells);
+    });
 
     clearEventsBtn.addEventListener("click", () => {
+      if (!customWeatherEditingAllowed()) return;
+      selectedWeatherEventId = null;
       weatherEvents = [];
       renderEventList();
       renderWeatherOverlays();
@@ -5705,6 +6066,47 @@
       form.requestSubmit();
     });
 
+    async function loadCannedScenarios() {
+      const response = await fetch("/api/canned-scenarios");
+      if (!response.ok) {
+        throw new Error(`Scenario catalog request failed (HTTP ${response.status}).`);
+      }
+      const payload = await response.json();
+      cannedScenarioButtons.querySelectorAll("button").forEach((button) => button.remove());
+      for (const scenario of payload.scenarios || []) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `Level ${scenario.level}: ${scenario.name}`;
+        button.title = scenario.description;
+        button.className =
+          scenario.level === 3 ? "consumer-badge caution" : "consumer-badge safe";
+        button.addEventListener("click", () => {
+          setWorkspaceMode("flight");
+          stormSelect.value = "calm";
+          syncWeatherModeGate();
+          actionThresholdInput.value = scenario.actionThreshold;
+          originSelect.value = scenario.origin;
+          destSelect.value = scenario.destination;
+          originPoint = { ...WAYPOINT_PRESETS[scenario.origin], code: scenario.origin };
+          destPoint = { ...WAYPOINT_PRESETS[scenario.destination], code: scenario.destination };
+          weatherEvents = scenario.cells.map((cell) => ({ ...cell }));
+          selectedWeatherEventId = null;
+          showModeledToggle.checked = true;
+          showModeledToggle.dispatchEvent(new Event("change", { bubbles: true }));
+          syncRouteVisualsAndMetrics();
+          renderEventList();
+          renderWeatherOverlays();
+          refreshLiveZonesVisuals(null);
+          map.setView([28.2, -81.9], 8);
+          form.requestSubmit();
+        });
+        cannedScenarioButtons.appendChild(button);
+      }
+    }
+    loadCannedScenarios().catch((error) => {
+      console.error("Could not load canned scenarios:", error);
+    });
+
     function buildSweptPolygonCoords(
       start,
       end,
@@ -5769,6 +6171,8 @@
         currentPos,
         endPos,
         radiusNm,
+        minAltFt: ev.minAltFt,
+        maxAltFt: ev.maxAltFt,
       };
     }
 
@@ -5789,19 +6193,37 @@
 
     function renderWeatherOverlays() {
       placedWeatherGroup.clearLayers();
+      if (!showModeledToggle.checked || !customWeatherEditingAllowed()) return;
 
       weatherEvents.forEach((ev) => {
+        ev.minAltFt = Number.isFinite(Number(ev.minAltFt))
+          ? Math.max(0, Number(ev.minAltFt))
+          : 0;
+        ev.maxAltFt = Number.isFinite(Number(ev.maxAltFt))
+          ? Math.max(ev.minAltFt, Number(ev.maxAltFt))
+          : 12000;
         const hazard = annotateHazardAltitude({
           hazardType: ["medium", "large"].includes(ev.presetKey) ? "convective" : "modeled-weather",
           sources: ["user-placed", ev.presetKey],
+          minAltFt: ev.minAltFt,
+          maxAltFt: ev.maxAltFt,
         }, cruiseAltitudeProfile.value);
         const palette = EVENT_COLORS[ev.presetKey] || EVENT_COLORS.medium;
         const snap = getEventSnapshotAtMinute(ev, currentSimMinute);
+        const modeledTiming = classifyModeledCellTiming(
+          ev,
+          currentSimMinute,
+          simulationReferenceTime
+        );
+        if (hideStaleToggle.checked && modeledTiming.expired) return;
         const opacityScale = snap.expired ? 0.14 : snap.active ? 0.34 : 0.22;
         const detail =
           `${ev.id} (${ev.presetKey}, ${ev.strengthProfile}) · R=${snap.radiusNm.toFixed(1)} NM · ` +
           `${snap.expired ? "Expired" : `${snap.remainingMinutes}m left`}<br>` +
-          `Why: ${hazard.hazardReason}<br>At your altitude: ${hazard.altitudeRelevance}`;
+          `Why: ${hazard.hazardReason}<br>At your altitude: ${hazard.altitudeRelevance}<br>` +
+          `Band ${Number(ev.minAltFt).toLocaleString()}–${Number(ev.maxAltFt).toLocaleString()} ft MSL<br>` +
+          `<strong>${modeledTiming.sourceLabel}</strong> · ` +
+          `Valid ${formatReportTime(modeledTiming.validFrom)}–${formatReportTime(modeledTiming.validTo)}`;
 
         const sweptCoords = buildSweptPolygonCoords(
           { lat: ev.lat, lon: ev.lon },
@@ -5858,35 +6280,44 @@
               interactive: false,
             }).addTo(placedWeatherGroup);
           }
-          L.circle([snap.currentPos.lat, snap.currentPos.lon], {
+          const cellCircle = L.circle([snap.currentPos.lat, snap.currentPos.lon], {
             radius: snap.radiusNm * 1852,
             color: palette.stroke,
             weight: snap.active ? 2.5 : 1.5,
             fillOpacity: 0,
             interactive: true,
+            bubblingMouseEvents: false,
           })
             .addTo(placedWeatherGroup)
             .bindTooltip(
               detail,
               { sticky: true }
             );
+          attachCellSelection(cellCircle, ev);
         } else {
-          L.circle([snap.currentPos.lat, snap.currentPos.lon], {
+          const cellCircle = L.circle([snap.currentPos.lat, snap.currentPos.lon], {
             radius: snap.radiusNm * 1852,
             color: palette.stroke,
             weight: snap.active ? 2.5 : 1.5,
             fillColor: palette.fill,
             fillOpacity: eventOpacity,
+            bubblingMouseEvents: false,
           }).addTo(placedWeatherGroup).bindTooltip(detail, { sticky: true });
+          attachCellSelection(cellCircle, ev);
         }
 
-        L.circleMarker([ev.lat, ev.lon], {
+        const center = L.circleMarker([ev.lat, ev.lon], {
           radius: 6,
-          color: "#111827",
+          color: selectedWeatherEventId === ev.id ? "#f97316" : "#111827",
           fillColor: palette.fill,
           fillOpacity: 1,
-          weight: 2,
+          weight: selectedWeatherEventId === ev.id ? 4 : 2,
+          bubblingMouseEvents: false,
         }).addTo(placedWeatherGroup);
+        center.bindTooltip(editingWeatherCells
+          ? `${ev.id} · drag to move`
+          : `${ev.id} · enable Edit Cells to move`, { sticky: true });
+        attachCellSelection(center, ev, true);
 
         const handle = L.circleMarker([snap.endPos.lat, snap.endPos.lon], {
           radius: 6,
@@ -5894,10 +6325,12 @@
           fillColor: "#ffffff",
           fillOpacity: 1,
           weight: 2.5,
+          bubblingMouseEvents: false,
         }).addTo(placedWeatherGroup);
 
         handle.on("mousedown", (e) => {
-          L.DomEvent.stopPropagation(e);
+          if (!editingWeatherCells) return;
+          if (e.originalEvent) L.DomEvent.stop(e.originalEvent);
           map.dragging.disable();
 
           const onMove = (moveEvt) => {
@@ -5932,15 +6365,78 @@
       });
     }
 
+    function attachCellSelection(layer, event, draggable = false) {
+      layer.on("click", (leafletEvent) => {
+        if (!editingWeatherCells) {
+          const timing = classifyModeledCellTiming(
+            event,
+            currentSimMinute,
+            simulationReferenceTime
+          );
+          const altitude = annotateHazardAltitude({
+            hazardType: event.presetKey === "small" ? "modeled-weather" : "convective",
+            minAltFt: event.minAltFt,
+            maxAltFt: event.maxAltFt,
+          }, cruiseAltitudeProfile.value);
+          openMapDetail(
+            `Custom / Modeled Cell · ${event.id}`,
+            `Status: ${event.startMinute > currentSimMinute ? "Scheduled forecast" : timing.expired ? "Expired" : "Active forecast / model"}\n\n` +
+            `Why: ${altitude.hazardReason}\n` +
+            `Altitude: ${altitude.altitudeRelevance}\n` +
+            `Effective band: ${Number(event.minAltFt).toLocaleString()}–${Number(event.maxAltFt).toLocaleString()} ft MSL\n` +
+            `Radius: ${Number(event.startRadiusNm).toFixed(1)} NM` +
+              `${event.shape === "cone" ? ` → ${Number(event.endRadiusNm).toFixed(1)} NM` : ""}\n` +
+            `Motion: ${event.headingDeg}° at ${event.speedKt} kt\n` +
+            `Valid: T+${event.startMinute}m to T+${event.startMinute + event.durationMinutes}m\n` +
+            `Current simulation time: T+${currentSimMinute}m\n` +
+            `Enable Edit Cells to drag, resize, retime, or delete this cell.`
+          );
+          return;
+        }
+        if (leafletEvent.originalEvent) L.DomEvent.stop(leafletEvent.originalEvent);
+        selectedWeatherEventId = event.id;
+        renderEventList();
+        renderWeatherOverlays();
+      });
+      if (!draggable) return;
+      layer.on("mousedown", (leafletEvent) => {
+        if (!editingWeatherCells) return;
+        if (leafletEvent.originalEvent) L.DomEvent.stop(leafletEvent.originalEvent);
+        selectedWeatherEventId = event.id;
+        map.dragging.disable();
+        const onMove = (moveEvent) => {
+          event.lat = Number(moveEvent.latlng.lat.toFixed(4));
+          event.lon = Number(moveEvent.latlng.lng.toFixed(4));
+          layer.setLatLng(moveEvent.latlng);
+        };
+        const onUp = () => {
+          map.off("mousemove", onMove);
+          map.off("mouseup", onUp);
+          map.dragging.enable();
+          renderEventList();
+          renderWeatherOverlays();
+          loadStatewideWeather();
+        };
+        map.on("mousemove", onMove);
+        map.on("mouseup", onUp);
+      });
+    }
+
     function renderEventList() {
       if (weatherEvents.length === 0) {
         eventListEl.innerHTML =
           '<div class="hint">No weather events placed yet.</div>';
+        selectedCellEditor.classList.add("hidden");
+        selectedCellEditor.innerHTML = "";
         return;
       }
 
       eventListEl.innerHTML = weatherEvents
         .map((ev, idx) => {
+          ev.minAltFt = Number.isFinite(Number(ev.minAltFt)) ? Math.max(0, Number(ev.minAltFt)) : 0;
+          ev.maxAltFt = Number.isFinite(Number(ev.maxAltFt))
+            ? Math.max(ev.minAltFt, Number(ev.maxAltFt))
+            : 12000;
           const snap = getEventSnapshotAtMinute(ev, currentSimMinute);
           const statusText = snap.expired
             ? "Expired"
@@ -5952,14 +6448,25 @@
               ? `Epicenter (decay ${ev.radialDecayPerNm}/NM)`
               : "Uniform";
           const windText = ev.useCustomWind ? `${ev.windKt}kt wind` : "preset wind";
+          const altitude = annotateHazardAltitude({
+            hazardType: ev.presetKey === "small" ? "modeled-weather" : "convective",
+            minAltFt: ev.minAltFt,
+            maxAltFt: ev.maxAltFt,
+          }, cruiseAltitudeProfile.value);
 
           return `
-            <div class="event-item">
+            <div class="event-item ${selectedWeatherEventId === ev.id ? "selected" : ""}">
               <div>
                 <strong>${ev.id}</strong> · <code>${ev.presetKey}</code> · ${profileText} · ${windText} · R=${snap.radiusNm.toFixed(1)} NM<br />
-                <span class="hint">Hdg ${ev.headingDeg}° @ ${ev.speedKt} kt · Dur ${ev.durationMinutes}m · <strong>${statusText}</strong></span>
+                <span class="hint">Hdg ${ev.headingDeg}° @ ${ev.speedKt} kt · Dur ${ev.durationMinutes}m · <strong>${statusText}</strong></span><br />
+                <span class="consumer-badge ${altitude.appliesAtAltitude === false ? "locked" : "caution"}">${altitude.relevance}</span>
+                <span class="consumer-badge caution">Forecast / Modeled · T+${ev.startMinute}m–T+${ev.startMinute + ev.durationMinutes}m</span>
+                <span class="hint">${Number(ev.minAltFt).toLocaleString()}–${Number(ev.maxAltFt).toLocaleString()} ft MSL · Expires at T+${ev.startMinute + ev.durationMinutes}m</span>
               </div>
-              <button type="button" data-remove-idx="${idx}" title="Remove weather cell">× Remove</button>
+              <div>
+                <button type="button" data-edit-idx="${idx}" ${customWeatherEditingAllowed() ? "" : "disabled"}>${selectedWeatherEventId === ev.id ? "Selected" : "Edit"}</button>
+                <button type="button" data-remove-idx="${idx}" title="Remove weather cell" ${customWeatherEditingAllowed() ? "" : "disabled"}>× Remove</button>
+              </div>
             </div>
           `;
         })
@@ -5973,6 +6480,72 @@
           renderWeatherOverlays();
           loadStatewideWeather();
         });
+      });
+      eventListEl.querySelectorAll("[data-edit-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (!customWeatherEditingAllowed()) return;
+          setWeatherEditMode(true);
+          selectedWeatherEventId = weatherEvents[
+            Number(btn.getAttribute("data-edit-idx"))
+          ]?.id || null;
+          renderEventList();
+          renderWeatherOverlays();
+        });
+      });
+      renderSelectedCellEditor();
+    }
+
+    function renderSelectedCellEditor() {
+      const event = weatherEvents.find((candidate) => candidate.id === selectedWeatherEventId);
+      if (!event || !editingWeatherCells) {
+        selectedCellEditor.classList.add("hidden");
+        selectedCellEditor.innerHTML = "";
+        return;
+      }
+      selectedCellEditor.classList.remove("hidden");
+      selectedCellEditor.innerHTML = `
+        <strong>Edit ${event.id}</strong>
+        <div class="hint">Drag its center to move it, drag its endpoint to change heading/speed, or adjust exact values here.</div>
+        <div class="grid-3">
+          <label>Radius (NM)<input type="number" data-cell-field="startRadiusNm" value="${event.startRadiusNm}" min="1" max="40" step="1"></label>
+          <label>End Radius (NM)<input type="number" data-cell-field="endRadiusNm" value="${event.endRadiusNm}" min="1" max="50" step="1"></label>
+          <label>Heading (°)<input type="number" data-cell-field="headingDeg" value="${event.headingDeg}" min="0" max="359" step="1"></label>
+          <label>Speed (kt)<input type="number" data-cell-field="speedKt" value="${event.speedKt}" min="0" max="45" step="1"></label>
+          <label>Minimum Altitude (ft MSL)<input type="number" data-cell-field="minAltFt" value="${event.minAltFt}" min="0" max="45000" step="100"></label>
+          <label>Maximum Altitude (ft MSL)<input type="number" data-cell-field="maxAltFt" value="${event.maxAltFt}" min="0" max="45000" step="100"></label>
+          <label>Duration (min)<input type="number" data-cell-field="durationMinutes" value="${event.durationMinutes}" min="5" max="180" step="5"></label>
+        </div>
+        <div class="pick-row">
+          <button type="button" data-apply-cell>Apply Cell Changes</button>
+          <button type="button" data-delete-cell>Delete Cell</button>
+        </div>`;
+      selectedCellEditor.querySelector("[data-apply-cell]").addEventListener("click", () => {
+        const values = Object.fromEntries(
+          Array.from(selectedCellEditor.querySelectorAll("[data-cell-field]"))
+            .map((input) => [input.dataset.cellField, Number(input.value)])
+        );
+        const minAltFt = Math.min(45000, Math.max(0, values.minAltFt));
+        const maxAltFt = Math.min(45000, Math.max(minAltFt, values.maxAltFt));
+        Object.assign(event, values, {
+          startRadiusNm: Math.min(40, Math.max(1, values.startRadiusNm)),
+          endRadiusNm: Math.min(50, Math.max(1, values.endRadiusNm)),
+          headingDeg: ((values.headingDeg % 360) + 360) % 360,
+          speedKt: Math.min(45, Math.max(0, values.speedKt)),
+          durationMinutes: Math.min(180, Math.max(5, values.durationMinutes)),
+          minAltFt,
+          maxAltFt,
+        });
+        if (event.shape === "cylinder") event.endRadiusNm = event.startRadiusNm;
+        renderEventList();
+        renderWeatherOverlays();
+        loadStatewideWeather();
+      });
+      selectedCellEditor.querySelector("[data-delete-cell]").addEventListener("click", () => {
+        weatherEvents = weatherEvents.filter((candidate) => candidate.id !== event.id);
+        selectedWeatherEventId = null;
+        renderEventList();
+        renderWeatherOverlays();
+        loadStatewideWeather();
       });
     }
 
@@ -5990,6 +6563,10 @@
         destSelect.value = "CUSTOM";
         syncRouteVisualsAndMetrics();
       } else if (pickMode === "weather") {
+        if (!customWeatherEditingAllowed()) {
+          setPickMode(null);
+          return;
+        }
         const shape = evShapeSelect.value === "cone" ? "cone" : "cylinder";
         const startRadiusNm = Math.max(1, Number(evStartRadiusInput.value) || 8);
         const endRadiusNm =
@@ -6026,6 +6603,17 @@
           durationMinutes: Math.max(5, Number(evDurationInput.value) || 30),
           startRadiusNm,
           endRadiusNm,
+          minAltFt: Math.min(
+            45000,
+            Math.max(0, Number(evMinAltInput.value) || 0)
+          ),
+          maxAltFt: Math.min(
+            45000,
+            Math.max(
+              Math.min(45000, Math.max(0, Number(evMinAltInput.value) || 0)),
+              Number(evMaxAltInput.value) || 12000
+            )
+          ),
         });
         renderEventList();
         renderWeatherOverlays();
@@ -6849,7 +7437,7 @@
 
     function renderInferredHazardZones() {
       inferredHazardGroup.clearLayers();
-      if (!showWeatherToggle.checked) return;
+      if (!showObservedToggle.checked && !showForecastToggle.checked) return;
       const zones =
         currentWorkspaceMode === "weather"
           ? statewideInferredHazardZones
@@ -6858,18 +7446,19 @@
             [];
       for (const zone of zones) {
         if (zone.origin === "user-placed") continue;
-        const frameTime = Date.now() + currentSimMinute * 60000;
-        const validFrom = Date.parse(zone.validFrom);
-        const validTo = Date.parse(zone.validTo);
-        if ((Number.isFinite(validFrom) && frameTime < validFrom) ||
-            (Number.isFinite(validTo) && frameTime > validTo)) continue;
+        const timing = annotateHazardReport(zone, Date.now() + currentSimMinute * 60000);
+        if (timing.sourceType === "observed" && !showObservedToggle.checked) continue;
+        if (timing.sourceType === "forecast" && !showForecastToggle.checked) continue;
+        if (hideStaleToggle.checked && (timing.expired || timing.notStarted)) continue;
         const detail = document.createElement("div");
         detail.style.whiteSpace = "pre-line";
         detail.textContent =
-          `Inferred Live Hazard · ${zone.hazardType}\n` +
+          `${timing.sourceLabel} · ${zone.hazardType}\n` +
           `Why: ${zone.hazardReason || "Modeled weather cue"}\n` +
-          `At your altitude: ${zone.altitudeRelevance || "Altitude relevance unavailable"}\n` +
-          `Vertical band: ${zone.minAltFt ?? "unknown"}–${zone.maxAltFt ?? "unknown"} ft\n` +
+          `At your altitude: ${zone.altitudeRelevance || "Potentially relevant — vertical extent not reported; verify"}\n` +
+          `Vertical band: ${formatHazardVerticalBand(zone)}\n` +
+          `Reported / issued: ${formatReportTime(timing.reportedAt)}${timing.ageMinutes === null ? "" : ` (${timing.ageMinutes}m ago)`}\n` +
+          `Valid / expires: ${formatReportTime(timing.validFrom)} – ${formatReportTime(timing.validTo)}${timing.expiresInMinutes === null ? "" : timing.expired ? " · expired" : ` (${timing.expiresInMinutes}m remaining)`}\n` +
           `Sources: ${(zone.sources || []).join(", ")}`;
         const color =
           zone.hazardType?.includes("ifr") ||
@@ -6883,12 +7472,34 @@
           color,
           weight: 2,
           fillColor: color,
-          fillOpacity: 0.16,
+          fillOpacity: timing.aging ? 0.09 : 0.16,
           dashArray: "6, 4",
         })
           .addTo(inferredHazardGroup)
-          .bindTooltip(detail, { sticky: true });
+          .bindTooltip(
+            `${timing.sourceLabel} · ${zone.hazardType}`,
+            { sticky: true }
+          )
+          .on("click", (event) => {
+            if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
+            openMapDetail(
+              `${timing.sourceLabel} · ${zone.hazardType}`,
+              detail.textContent
+            );
+          });
       }
+    }
+
+    function formatReportTime(value) {
+      const time = Date.parse(value);
+      return Number.isFinite(time)
+        ? new Date(time).toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        : "Not reported";
     }
 
     function renderPreflightAndManeuverCards() {
@@ -7125,10 +7736,7 @@
       playbackMinuteHistory = [];
       const nextMin = Number(timeSlider.value);
       if (currentWorkspaceMode === "weather") {
-        currentSimMinute = Math.min(90, Math.max(0, nextMin));
-        timeSlider.value = currentSimMinute;
-        renderStatewideMinute(currentSimMinute);
-        loadStatewideWeather();
+        seekStatewideMinute(nextMin);
         return;
       }
       if (nextMin < currentSimMinute) {
@@ -7144,10 +7752,7 @@
       pausedForPrompt = false;
       previousFlightEntrySnapshot = null;
       if (currentWorkspaceMode === "weather") {
-        currentSimMinute = Math.max(0, currentSimMinute - 1);
-        timeSlider.value = currentSimMinute;
-        renderStatewideMinute(currentSimMinute);
-        loadStatewideWeather();
+        seekStatewideMinute(currentSimMinute - 1);
         return;
       }
       const step = getSimulationStepMinutes();
@@ -7166,10 +7771,7 @@
       pendingPrompt = null;
       pausedForPrompt = false;
       if (currentWorkspaceMode === "weather") {
-        currentSimMinute = Math.min(90, currentSimMinute + 1);
-        timeSlider.value = currentSimMinute;
-        renderStatewideMinute(currentSimMinute);
-        loadStatewideWeather();
+        seekStatewideMinute(currentSimMinute + 1);
         return;
       }
       const step = getSimulationStepMinutes();
@@ -7194,6 +7796,8 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       resetBranchedFlightState();
+      const requestId = ++assessmentRequestId;
+      assessmentInProgress = true;
 
       const payload = {
         aircraft_preset: aircraftPresetSelect.value,
@@ -7255,6 +7859,8 @@
           body: JSON.stringify(payload),
         });
         const data = await res.json();
+        if (requestId !== assessmentRequestId) return;
+        assessmentInProgress = false;
         if (!res.ok) {
           throw new Error(data.error || `Request failed (HTTP ${res.status})`);
         }
@@ -7328,6 +7934,8 @@
         }
         updateAircraftMarkerAtTime(currentSimMinute, false);
       } catch (err) {
+        if (requestId !== assessmentRequestId) return;
+        assessmentInProgress = false;
         lastAssessment = null;
         extraFlightMinutes = 0;
         airborneHoldMinutesAccum = 0;

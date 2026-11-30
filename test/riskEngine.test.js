@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { FLORIDA_BOUNDS } from "../data/floridaBoundary.js";
+import { CANNED_SCENARIOS, getCannedScenario } from "../data/cannedScenarios.js";
 import {
   annotateHazardAltitude,
   classifyHazardAltitude,
+  classifyReportTiming,
+  classifyModeledCellTiming,
   evaluatePlaybackPrompt,
   verticalClearanceFt,
 } from "../engine/weatherState.js";
@@ -43,11 +46,128 @@ test("hazard altitude uses real bounds and reports missing vertical extent", () 
   assert.equal(annotateHazardAltitude(hazard, 3000).appliesAtAltitude, true);
   assert.equal(annotateHazardAltitude(hazard, 5000).relation, "below-cruise");
   assert.equal(annotateHazardAltitude(hazard, 3000).hazardReason, "Reported icing");
-  assert.equal(classifyHazardAltitude({ hazardType: "icing", cruiseAltitudeFt: 1500 }).appliesAtAltitude, null);
+  const missing = classifyHazardAltitude({ hazardType: "turbulence", cruiseAltitudeFt: 1500 });
+  assert.equal(missing.appliesAtAltitude, null);
+  assert.equal(missing.minAltFt, null);
+  assert.equal(missing.maxAltFt, null);
+  assert.match(missing.relevance, /Potentially relevant.*vertical extent not reported/);
+  const lowerBound = classifyHazardAltitude({ hazardType: "icing", minAltFt: 2000, cruiseAltitudeFt: 3000 });
+  assert.equal(lowerBound.appliesAtAltitude, null);
+  assert.match(lowerBound.relevance, /top not reported/);
+  assert.equal(classifyHazardAltitude({ hazardType: "icing", minAltFt: 2000, cruiseAltitudeFt: 1500 }).appliesAtAltitude, false);
+  const upperBound = classifyHazardAltitude({ hazardType: "turbulence", maxAltFt: 3000, cruiseAltitudeFt: 1500 });
+  assert.equal(upperBound.appliesAtAltitude, null);
+  assert.match(upperBound.relevance, /base not reported/);
+  assert.equal(classifyHazardAltitude({ hazardType: "turbulence", maxAltFt: 3000, cruiseAltitudeFt: 4000 }).appliesAtAltitude, false);
   assert.equal(classifyHazardAltitude({ hazardType: "convective", cruiseAltitudeFt: 1500 }).appliesAtAltitude, true);
   assert.equal(classifyHazardAltitude({ hazardType: "icing", freezingLevelFt: 3000, cruiseAltitudeFt: 1500 }).relation, "above-cruise");
   assert.equal(verticalClearanceFt(2000, 1500), 500);
   assert.equal(verticalClearanceFt(null, 1500), null);
+});
+
+test("weather cells normalize and apply their effective altitude band", () => {
+  const within = simulateFlightTimeline({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    baselineWeather: CLEAR_BASELINE_WEATHER,
+    origin,
+    destination,
+    routeDistanceNm: 5,
+    cruiseAltitudeFt: 1500,
+    weatherEvents: [{
+      id: "ALT-BAND",
+      presetKey: "medium",
+      lat: origin.lat,
+      lon: origin.lon,
+      speedKt: 0,
+      durationMinutes: 30,
+      startRadiusNm: 15,
+      minAltFt: 1000,
+      maxAltFt: 2500,
+    }],
+  });
+
+  const above = simulateFlightTimeline({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    baselineWeather: CLEAR_BASELINE_WEATHER,
+    origin,
+    destination,
+    routeDistanceNm: 5,
+    cruiseAltitudeFt: 4000,
+    weatherEvents: [{
+      id: "ALT-BAND",
+      presetKey: "medium",
+      lat: origin.lat,
+      lon: origin.lon,
+      speedKt: 0,
+      durationMinutes: 30,
+      startRadiusNm: 15,
+      minAltFt: 1000,
+      maxAltFt: 2500,
+    }],
+  });
+  assert.equal(within.timeline[0].weather_events[0].minAltFt, 1000);
+  assert.equal(within.timeline[0].weather_events[0].maxAltFt, 2500);
+  assert.equal(within.timeline[0].intersecting_event_id, "ALT-BAND");
+  assert.equal(above.timeline[0].intersecting_event_id, null);
+  assert.equal(above.timeline[0].weather_events[0].appliesAtAltitude, false);
+  assert.ok(within.timeline[0].risk.score > above.timeline[0].risk.score);
+});
+
+test("report timing distinguishes observations, forecasts, and expiration", () => {
+  const now = Date.parse("2026-11-30T19:00:00Z");
+  const observed = classifyReportTiming({
+    sourceProducts: ["pirep"],
+    observedAt: "2026-11-30T17:15:00Z",
+  }, now);
+  assert.equal(observed.reportClass, "observed");
+  assert.equal(observed.sourceLabel, "Observed (Past/Current)");
+  assert.equal(observed.ageMinutes, 105);
+  assert.equal(observed.expired, false);
+  assert.equal(observed.aging, true);
+
+  const expired = classifyReportTiming({
+    sourceProducts: ["metar"],
+    observedAt: "2026-11-30T17:00:00Z",
+  }, now);
+  assert.equal(expired.expired, true);
+  assert.equal(expired.visible, false);
+
+  const forecast = classifyReportTiming({
+    sourceProducts: ["taf"],
+    issuedAt: "2026-11-30T18:00:00Z",
+    validFrom: "2026-11-30T19:00:00Z",
+    validTo: "2026-11-30T22:00:00Z",
+  }, now);
+  assert.equal(forecast.reportClass, "forecast");
+  assert.equal(forecast.sourceLabel, "Forecast / Advisory");
+  assert.equal(forecast.visible, true);
+  assert.equal(forecast.expiresInMinutes, 180);
+
+  const modeled = classifyReportTiming({
+    origin: "user-placed",
+    validFrom: "2026-11-30T18:45:00Z",
+    validTo: "2026-11-30T19:30:00Z",
+  }, now);
+  assert.equal(modeled.reportClass, "modeled");
+  assert.equal(modeled.sourceLabel, "Forecast / Modeled");
+
+  const cellAtThirty = classifyModeledCellTiming({
+    startMinute: 5,
+    durationMinutes: 20,
+  }, 30, now);
+  assert.equal(cellAtThirty.expired, true);
+  assert.equal(cellAtThirty.expiresInMinutes, -5);
+});
+
+test("calm canned scenarios expose exactly three ascending levels", () => {
+  assert.deepEqual(CANNED_SCENARIOS.map((scenario) => scenario.level), [1, 2, 3]);
+  assert.deepEqual(CANNED_SCENARIOS.map((scenario) => scenario.id), ["mild", "moderate", "severe"]);
+  assert.ok(CANNED_SCENARIOS.every((scenario) => scenario.cells.every(
+    (cell) => Number(cell.minAltFt) <= Number(cell.maxAltFt)
+  )));
+  const copy = getCannedScenario("moderate");
+  copy.cells[0].lat = 0;
+  assert.notEqual(getCannedScenario("moderate").cells[0].lat, 0);
 });
 
 test("playback prompts distinguish threshold, cell entry, and new actionable lookahead", () => {

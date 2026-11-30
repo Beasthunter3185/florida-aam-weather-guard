@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import {
   buildForecastFrames,
@@ -117,13 +118,31 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("Low Clouds"));
   assert.ok(html.includes("Replay From T+0 (Keep Setup)"));
   assert.ok(html.includes("Statewide / Corridor risk shading"));
+  assert.ok(html.includes('id="showObservedToggle"'));
+  assert.ok(html.includes('id="showForecastToggle"'));
+  assert.ok(html.includes('id="showModeledToggle"'));
+  assert.ok(html.includes('id="hideStaleToggle"'));
+  assert.ok(html.includes("Observed Reports"));
+  assert.ok(html.includes("Forecast Advisories"));
+  assert.ok(html.includes("Custom / Modeled Cells"));
+  assert.ok(html.includes("Hide Expired Reports"));
+  assert.ok(html.includes('id="editCellsBtn"'));
+  assert.ok(html.includes('id="mapDetailPanel"'));
+  assert.ok(html.includes('id="closeMapDetailBtn"'));
+  assert.ok(html.includes("seekStatewideMinute"));
+  assert.ok(html.includes("isStatewideFrameReady"));
+  assert.ok(html.includes("&grid_spacing=${GRID_SPACING_DEG}"));
+  assert.equal(html.includes("minute=${encodeURIComponent(currentSimMinute)}"), false);
+  assert.ok(html.includes("Minimum Altitude (ft MSL)"));
+  assert.ok(html.includes("Maximum Altitude (ft MSL)"));
+  assert.ok(html.includes("Calm-baseline test scenarios"));
   assert.ok(html.includes("Decision &amp; Event Log"));
   assert.ok(html.includes("weatherDrawer"));
   assert.ok(html.includes("decisionDrawer"));
   assert.ok(html.includes("Weather & Risk Probe"));
   assert.ok(html.includes("weatherProbeReadout"));
   assert.ok(html.includes("Central Florida"));
-  assert.ok(html.includes("z-index: 1200"));
+  assert.ok(html.includes("z-index: 1450"));
   assert.ok(html.includes("#1d4ed8"));
   assert.ok(html.includes("#f8fafc"));
   assert.ok(html.includes("cubic-bezier(0.22, 1, 0.36, 1)"));
@@ -140,7 +159,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("fzlvl"));
   assert.ok(html.includes("Statute Miles"));
   assert.ok(html.includes("box-sizing: border-box"));
-  assert.ok(html.includes("overflow-x: hidden"));
+  assert.ok(html.includes("overflow-x: clip"));
   assert.ok(html.includes("quickStatusPill"));
   assert.ok(html.includes("legendToggleBtn"));
   assert.ok(html.includes("Hover over buttons"));
@@ -155,6 +174,22 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("weather_events"));
   assert.ok(html.includes("position: absolute"));
   assert.ok(html.includes("leftOpen"));
+});
+
+test("hazard display explains incomplete bands and deduplicates why lines", async () => {
+  const html = await readFile(path.resolve(process.cwd(), "public", "index.html"), "utf8");
+  const start = html.indexOf("    function uniqueWhyLines(");
+  const end = html.indexOf("    let hoverHelpTimer", start);
+  assert.ok(start >= 0 && end > start);
+  const helpers = runInNewContext(`${html.slice(start, end)}; ({ uniqueWhyLines, formatHazardVerticalBand })`);
+  assert.deepEqual(
+    Array.from(helpers.uniqueWhyLines("Why: Reduced visibility", "why: reduced visibility", "Gusts")),
+    ["Why: Reduced visibility", "Why: Gusts"]
+  );
+  assert.match(helpers.formatHazardVerticalBand({ minAltFt: null, maxAltFt: null }), /Not reported.*verify/);
+  assert.equal(helpers.formatHazardVerticalBand({ minAltFt: 2000, maxAltFt: null }), "Base 2000 ft; top not reported");
+  assert.equal(helpers.formatHazardVerticalBand({ minAltFt: null, maxAltFt: 4000 }), "Top 4000 ft; base not reported");
+  assert.equal(helpers.formatHazardVerticalBand({ minAltFt: 2000, maxAltFt: 4000 }), "2000–4000 ft");
 });
 
 test("live and placed hazards merge into one deterministic active hazard array", () => {
@@ -562,6 +597,7 @@ test("live feed cues infer METAR and TAF hazard zones with inferred-live provena
   const tafs = [
     {
       stationId: "KMCO",
+      issuedAt: new Date(now - 10 * 60000).toISOString(),
       rawText: "TAF KMCO VCTS CB",
       tafPeriods: [
         {
@@ -581,6 +617,15 @@ test("live feed cues infer METAR and TAF hazard zones with inferred-live provena
   assert.ok(zones.every((zone) => zone.origin === "inferred-live"));
   assert.ok(zones.some((zone) => zone.sources.includes("KTPA")));
   assert.ok(zones.some((zone) => zone.sources.some((source) => String(source).includes("KMCO"))));
+  const metarZone = zones.find((zone) => zone.sourceProducts.includes("metar"));
+  const tafZone = zones.find((zone) => zone.sourceProducts.includes("taf"));
+  assert.equal(metarZone.observedAt, new Date(now).toISOString());
+  assert.equal(tafZone.issuedAt, new Date(now - 10 * 60000).toISOString());
+  const stale = inferLiveHazardZones({
+    metars: [{ ...metars[0], observedAt: new Date(now - 76 * 60000).toISOString() }],
+    now,
+  });
+  assert.equal(stale.some((zone) => zone.sourceProducts.includes("metar")), false);
 });
 
 test("advisory polygons normalize with source IDs for inferred-live hazard provenance", () => {

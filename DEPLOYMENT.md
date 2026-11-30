@@ -77,9 +77,36 @@ simulation scenarios remain usable offline.
 The cruise altitude affects deterministic weather and clearance scores. Hazard
 popups show the modeled vertical relationship; unknown vertical extents are
 not treated as proof of clearance. The bottom map strip controls independent
-layers and resets the floating HUD. Playback pauses for threshold crossings,
+layers and resets the floating HUD; weather-cell overlays start hidden and can
+be enabled there. Playback pauses for threshold crossings,
 new cell entries, actionable preemptive opportunities, or hard stops; current
 risk and route lookahead are separate estimates. These are educational models,
 not operational guidance. After a maneuver changes the route, the original
 route's lookahead is marked unavailable rather than shown as the new route's
-forecast. Gemini only summarizes the resulting assessment.
+forecast. Full Reset, mode changes, and Clear Canvas restart playback and clear
+flight trails and maneuver overlays without removing the selected flight setup
+or custom weather cells. Weather layers and the planned route remain visible
+according to the selected mode and layer controls. Gemini only summarizes the
+resulting assessment.
+
+The live-weather controller caches the complete T+0 through T+90 frame
+window per aircraft/altitude/scenario signature. Playback swaps among ready
+frames locally and waits on an uncached signature without clearing the current
+map. Marker summaries remain hover-only; click opens the detailed map panel,
+which closes from its × control, Escape, or an outside click. The compact
+aircraft and cruise-altitude switcher remains sticky for flight and weather
+workflows.
+
+Weather-cell visibility is split into observed reports (METAR/PIREP),
+forecast advisories (TAF/SIGMET/G-AIRMET), and custom/modeled cells. Report
+metadata shows whether it is past/current or predictive, its issue/observation
+time and validity window, and its remaining lifetime. METAR and PIREP hazards
+age out at the engine-defined TTL; forecast windows and custom-cell lifetimes
+expire at simulation time. Expired reports can be hidden independently.
+
+Custom cells can define a 0–45,000 ft MSL effective vertical band. The calm
+baseline includes three canned levels (mild, moderate, severe) for repeatable
+scenario testing. Use **Edit Cells** to select and drag placed cells or adjust
+their exact radius, motion, duration, and altitude band. Live-only mode locks
+custom editing and ignores preserved custom cells for scoring until a
+custom-capable mode is selected.

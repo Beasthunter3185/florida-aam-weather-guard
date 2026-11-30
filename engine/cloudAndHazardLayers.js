@@ -2,6 +2,7 @@ import { assessDataFreshness } from "../services/dataFreshness.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import {
   annotateHazardAltitude,
+  classifyReportTiming,
   hazardReason,
 } from "./weatherState.js";
 
@@ -73,6 +74,10 @@ export function mergeActiveHazards({
             speedKt: Number(event.speedKt) || 0,
             startMinute: Number(event.startMinute) || 0,
             durationMinutes: Number(event.durationMinutes) || 30,
+            minAltFt: Number.isFinite(Number(event.minAltFt)) ? Number(event.minAltFt) : 0,
+            maxAltFt: Number.isFinite(Number(event.maxAltFt))
+              ? Math.max(Number(event.minAltFt) || 0, Number(event.maxAltFt))
+              : 12000,
             sources: ["user-placed", event.presetKey || "custom"],
             sourceProducts: ["user-placed"],
           };
@@ -358,6 +363,8 @@ export function inferLiveHazardZones({
       lon: center.lon,
       radiusNm: center.radiusNm,
       geometry: record.geometry,
+      reportedAt: record.issuedAt || record.fetchedAt || null,
+      issuedAt: record.issuedAt || record.fetchedAt || null,
       validFrom: record.validFrom,
       validTo: record.validTo,
       minAltFt: record.minAltFt ?? null,
@@ -374,6 +381,10 @@ export function inferLiveHazardZones({
   }
 
   for (const metar of metars) {
+    if (classifyReportTiming({
+      sourceProducts: ["metar"],
+      observedAt: metar.observedAt || metar.observedIso || null,
+    }, now).expired) continue;
     const stationId = metar.stationId || metar.station;
     const airport =
       FLORIDA_AIRPORTS[stationId] ||
@@ -410,6 +421,8 @@ export function inferLiveHazardZones({
       ceilingFt: metar.weather?.ceiling_ft ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["metar"],
+      reportedAt: metar.observedAt || metar.observedIso || null,
+      observedAt: metar.observedAt || metar.observedIso || null,
       hazardReason:
         cues.includes("localized-IFR-LIFR") && cues.length === 1
           ? "Low ceiling or visibility was reported below normal VFR minimums"
@@ -472,6 +485,8 @@ export function inferLiveHazardZones({
       )?.ceilingFt ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["taf"],
+      reportedAt: taf.issuedAt || null,
+      issuedAt: taf.issuedAt || null,
       hazardReason:
         cues.includes("TAF-IFR-LIFR") && cues.length === 1
           ? "TAF period predicts a low ceiling or reduced visibility"
@@ -490,6 +505,10 @@ export function inferLiveHazardZones({
       typeof report?.lon !== "number" ||
       !["turbulence", "icing"].includes(report.hazardType)
     ) continue;
+    if (classifyReportTiming({
+      sourceProducts: ["pirep"],
+      observedAt: report.observedAt || null,
+    }, now).expired) continue;
     zones.push({
       id: `INF-PIREP-${zoneIndex++}`,
       origin: "inferred-live",
@@ -503,6 +522,8 @@ export function inferLiveHazardZones({
       freezingLevelFt: report.freezingLevelFt ?? null,
       sources: [`PIREP:${report.stationId || "FLORIDA"}`],
       sourceProducts: ["pirep"],
+      reportedAt: report.observedAt || null,
+      observedAt: report.observedAt || null,
       hazardReason: hazardReason(report),
     });
   }
@@ -546,6 +567,11 @@ export function normalizeHazardFeature(feature, product) {
       feature?.id ||
       null,
     product,
+    issuedAt:
+      properties.issueTime ||
+      properties.issuedAt ||
+      properties.reportTime ||
+      null,
     validFrom: properties.validTimeFrom || properties.validFrom || properties.valid_start || properties.validTime || null,
     validTo: properties.validTimeTo || properties.validTo || properties.valid_end || null,
     minAltFt: altitude(properties.minAltFt ?? properties.altitudeLow1, properties.base),
