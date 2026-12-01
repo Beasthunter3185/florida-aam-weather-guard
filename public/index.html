@@ -3048,6 +3048,7 @@
     let extraFlightMinutes = 0;
     let airborneHoldMinutesAccum = 0;
     let holdReassessmentMinute = null;
+    let activeHoldingPlan = null;
     let diversionCompletion = null;
     let derivedRouteDistanceNm = 46;
     let derivedHeadingDeg = 55;
@@ -3432,7 +3433,9 @@
 
           let candidateDistanceNm =
             routeWaypoints?.length >= 2
-              ? routeDistanceNm(routeWaypoints)
+              ? kind === "hold"
+                ? distanceNmBetween(pos, currentDestination)
+                : routeDistanceNm(routeWaypoints)
               : distanceNmBetween(pos, currentDestination);
           if (option.kind === "skirt" && !routeWaypoints) {
             candidateDistanceNm += Math.max(
@@ -3537,6 +3540,14 @@
               (option.safe_through_current_cells ||
                 !pathIntersectsHazard ||
                 residualExposureAllowed);
+            if (
+              kind === "hold" &&
+              airborneHoldMinutesAccum +
+                Math.max(1, Number(option.extra_minutes) || step) >
+                10
+            ) {
+              feasible = false;
+            }
           }
 
           const optionPeakExposure = Number(
@@ -3593,7 +3604,7 @@
             kind === "ground_hold"
               ? `Hold on Ground (${holdMinutes} min)`
               : kind === "hold"
-              ? `Hold and Reassess (${holdMinutes} min)`
+              ? option.title || `Exit Threat and Reassess (${holdMinutes} min max)`
               : option.title;
           const sourceDetail = String(option.detail || "");
           const liveWeatherNote =
@@ -3658,8 +3669,8 @@
               ? option.detail
               : kind === "hold"
               ? projectedBatteryPct === null
-                ? "Remain at the current position and reassess; battery reserve cannot be verified."
-                : `Remain at the current position for ${holdMinutes} min, then complete the route; projected battery ${batteryDisplay} (reserve ${reservePct}%).`
+                ? "Exit the threat toward a bounded holding circuit; battery reserve cannot be verified."
+                : `Follow the modeled shortest exit path, circle outside the threat, and reassess within ${holdMinutes} min; projected battery ${batteryDisplay} (reserve ${reservePct}%).`
               : kind === "risky_direct"
               ? `Maintains the direct track through the hazard; projected battery ${batteryDisplay}. High exposure to gusts, crosswind, or convection.`
               : projectedBatteryPct === null
@@ -3689,6 +3700,9 @@
             kind,
             title,
             feasible,
+            detail: kind === "hold" && !feasible
+              ? `${detail} Airborne holding is limited to 10 total minutes per assessment.`
+              : detail,
             resulting_battery_pct: projectedBatteryPct,
               battery_estimated: batteryEstimated,
             route_waypoints: routeWaypoints,
@@ -5174,6 +5188,7 @@
       extraFlightMinutes = 0;
       airborneHoldMinutesAccum = 0;
       holdReassessmentMinute = null;
+      activeHoldingPlan = null;
       effectiveTotalMinutes = Number(lastAssessment?.simulation?.total_flight_minutes) || 0;
       timeSlider.max = effectiveTotalMinutes;
       stopPlayback();
@@ -6790,11 +6805,45 @@
       activeRouteDecisionHeading = getRouteHeadingAtPosition(currentPos);
       if (isHold) {
         if (opt.kind === "hold") {
-          airborneHoldMinutesAccum += deltaMin;
+          const priorHoldMinutes = airborneHoldMinutesAccum;
+          airborneHoldMinutesAccum = Math.min(
+            10,
+            priorHoldMinutes +
+              Math.max(
+                0,
+                Number(opt.hold_loiter_minutes) || 0
+              )
+          );
         }
         holdReassessmentMinute = currentSimMinute + deltaMin;
+        const holdWaypoints =
+          Array.isArray(opt.route_waypoints) &&
+          opt.route_waypoints.length >= 2
+            ? opt.route_waypoints.map((point) => ({
+                lat: point.lat,
+                lon: point.lon,
+              }))
+            : [
+                { lat: currentPos.lat, lon: currentPos.lon },
+                { lat: currentPos.lat, lon: currentPos.lon },
+              ];
+        holdWaypoints[0] = {
+          lat: currentPos.lat,
+          lon: currentPos.lon,
+        };
+        activeHoldingPlan =
+          opt.kind === "hold"
+            ? {
+                startMinute: currentSimMinute,
+                endMinute: currentSimMinute + deltaMin,
+                waypoints: holdWaypoints,
+              }
+            : null;
+        const holdingFix =
+          holdWaypoints[holdWaypoints.length - 1] ||
+          currentPos;
         activeWaypoints = [
-          { lat: currentPos.lat, lon: currentPos.lon },
+          holdingFix,
           {
             lat: (activeDestinationPoint || destPoint).lat,
             lon: (activeDestinationPoint || destPoint).lon,
@@ -6812,6 +6861,7 @@
           : null;
       } else if (opt.kind === "return") {
         holdReassessmentMinute = null;
+        activeHoldingPlan = null;
         diversionCompletion = null;
         activeDestinationPoint = { ...originPoint };
         activeWaypoints = Array.isArray(opt.route_waypoints)
@@ -6830,6 +6880,7 @@
           Math.max(1, Number(opt.remaining_flight_minutes) || step);
       } else {
         holdReassessmentMinute = null;
+        activeHoldingPlan = null;
         const isDivert = opt.kind === "divert";
         if (isDivert) {
           diversionCompletion = null;
@@ -6973,6 +7024,21 @@
       const triggerKey = `${eventKey}:${statusBand}`;
       const hasPilotOptions = options.length > 0;
       const currentScore = Number(entry.risk.score) || 0;
+      if (
+        holdReassessmentMinute !== null &&
+        entry.time_minute >= holdReassessmentMinute
+      ) {
+        holdReassessmentMinute = null;
+        activeHoldingPlan = null;
+        if (
+          activeManeuverPlan?.kind === "hold" ||
+          activeManeuverPlan?.kind === "ground_hold"
+        ) {
+          activeManeuverPlan = null;
+          selectedOptionId = null;
+          committedOptionId = null;
+        }
+      }
       const promptDecision = evaluatePlaybackPrompt({
         entry,
         previous: previousFlightEntrySnapshot,
@@ -6983,11 +7049,16 @@
       const shouldPrompt = hasPilotOptions && promptDecision.shouldPrompt;
       const promptReason = promptDecision.reason;
 
-      if (holdReassessmentMinute !== null &&
-          entry.time_minute >= holdReassessmentMinute) {
-        holdReassessmentMinute = null;
+      if (
+        holdReassessmentMinute !== null &&
+        entry.time_minute < holdReassessmentMinute
+      ) {
+        pendingPrompt = null;
+        pausedForPrompt = false;
+        decisionPromptPanel.classList.add("hidden");
+        decisionPromptPanel.innerHTML = "";
+        return;
       }
-
       if (shouldPrompt) {
         const stateTriggerKey =
           `${triggerKey}:${promptReason}:${entry.time_minute}`;
@@ -7318,9 +7389,31 @@
                 ? pointOnBaseTimelineAtMinute(sim.timeline, clampedMinute)
                 : entry.aircraft_position || originPoint)
             : null;
+        const holdingPosition =
+          activeHoldingPlan &&
+          clampedMinute >= activeHoldingPlan.startMinute &&
+          clampedMinute <= activeHoldingPlan.endMinute
+            ? pointAlongPolyline(
+                activeHoldingPlan.waypoints,
+                Math.min(
+                  1,
+                  Math.max(
+                    0,
+                    (clampedMinute -
+                      activeHoldingPlan.startMinute) /
+                      Math.max(
+                        1,
+                        activeHoldingPlan.endMinute -
+                          activeHoldingPlan.startMinute
+                      )
+                  )
+                )
+              )
+            : null;
         const pos = recordedPos
           ? { lat: recordedPos.lat, lon: recordedPos.lon }
           : historicalPos ||
+            holdingPosition ||
             (clampedMinute < activeRouteStartMinute
               ? activeWaypoints[0]
               : activeWaypoints && activeWaypoints.length >= 2
@@ -8062,6 +8155,7 @@
         extraFlightMinutes = 0;
         airborneHoldMinutesAccum = 0;
         holdReassessmentMinute = null;
+        activeHoldingPlan = null;
         effectiveTotalMinutes = 0;
         timeSlider.max = 0;
         timeSlider.value = 0;

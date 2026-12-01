@@ -3303,28 +3303,78 @@ function buildPilotOptions({
         )
     )
   );
-  const weatherClearAtStep =
-    activeEventSnapshots.length === 0 ||
-    clearanceWaitMinutes === 0 ||
-    activeEventSnapshots.every((event) =>
-      event.appliesAtAltitude === false ||
-      safeNum(event.remainingMinutes, 0) <= clearanceWaitMinutes
+  const maxAirborneHoldMinutes = 10;
+  const activeThreat =
+    activeEventSnapshots.find(
+      (event) =>
+        event.active &&
+        aircraftPos &&
+        event.appliesAtAltitude !== false &&
+        distanceNmBetween(aircraftPos, event.position) <=
+          event.radiusNm + 0.5
+    ) ||
+    activeEventSnapshots.find(
+      (event) => event.active && event.appliesAtAltitude !== false
+    ) ||
+    null;
+  const holdEscape =
+    isAirborne && activeThreat
+      ? findCellEscape({
+          aircraftPos,
+          event: activeThreat,
+          aircraft,
+          destination,
+          flightHeadingDeg,
+        })
+      : null;
+  const escapeMinutes =
+    isAirborne ? Math.min(maxAirborneHoldMinutes, holdEscape?.exitMinutes || 0) : 0;
+  const holdFix =
+    holdEscape && activeThreat
+      ? destinationPoint(
+          activeThreat.position,
+          bearingDegBetween(activeThreat.position, holdEscape.exitPoint),
+          Math.max(
+            activeThreat.radiusNm + 3,
+            distanceNmBetween(activeThreat.position, holdEscape.exitPoint) + 1.5
+          )
+        )
+      : aircraftPos;
+  const reassessMinutes =
+    Math.min(
+      maxAirborneHoldMinutes,
+      Math.max(
+        holdExtraMinutes,
+        escapeMinutes +
+          Math.min(
+            5,
+            Math.max(0, clearanceWaitMinutes)
+          )
+      )
     );
-  const clearanceLaps = Math.max(
-    1,
-    Math.ceil(clearanceWaitMinutes / Math.max(1, holdExtraMinutes))
-  );
-  const holdUntilClearMinutes =
-    clearanceWaitMinutes > 0
-      ? Math.min(90, clearanceLaps * Math.max(1, holdExtraMinutes))
-      : holdExtraMinutes;
+  const holdPath =
+    aircraftPos && holdFix
+      ? [
+          aircraftPos,
+          holdFix,
+          ...[0, 45, 90, 135, 180, 225, 270, 315, 360].map(
+            (bearing) =>
+              destinationPoint(
+                holdFix,
+                bearing,
+                1.25
+              )
+          ),
+        ]
+      : null;
   const holdBatteryPct = batteryEstimateAvailable
     ? calcArrivalBatteryPct({
         aircraft,
         distanceNm: traveledDistanceNm + directRemainingNm,
         headwindKt,
         extraMinutes:
-          cumulativeExtraMinutes + (isAirborne ? holdExtraMinutes : 0),
+          cumulativeExtraMinutes +
+          (isAirborne ? reassessMinutes : 0),
       }).arrivalBatteryPct
     : null;
   const groundHoldBatteryPct = batteryEstimateAvailable
@@ -3388,54 +3438,35 @@ function buildPilotOptions({
     id: isAirborne ? "airborne_hold" : "ground_hold",
     kind: isAirborne ? "hold" : "ground_hold",
     title: isAirborne
-      ? `Hold and Reassess (${holdExtraMinutes} min)`
+      ? `Exit Threat and Reassess (${reassessMinutes} min max)`
       : `Hold on Ground (${holdExtraMinutes} min)`,
     feasible: isAirborne
       ? batteryEstimateAvailable &&
         holdBatteryPct >= aircraft.min_reserve_pct
       : true,
-    extra_minutes: holdExtraMinutes,
+    extra_minutes: isAirborne ? reassessMinutes : holdExtraMinutes,
+    hold_exit_minutes: escapeMinutes,
+    hold_loiter_minutes:
+      isAirborne ? Math.max(0, reassessMinutes - escapeMinutes) : 0,
+    max_airborne_hold_minutes: maxAirborneHoldMinutes,
+    holding_until_weather_clear:
+      clearanceWaitMinutes > 0 &&
+      reassessMinutes >= Math.min(clearanceWaitMinutes, maxAirborneHoldMinutes),
+    clearance_wait_minutes: clearanceWaitMinutes,
+    estimated_lap_count:
+      isAirborne
+        ? Math.max(1, Math.ceil((reassessMinutes - escapeMinutes) / 5))
+        : 0,
     resulting_battery_pct: isAirborne ? holdBatteryPct : groundHoldBatteryPct,
-    route_waypoints:
-      aircraftPos && destination ? [aircraftPos, destination] : null,
+    route_waypoints: holdPath,
     detail: isAirborne
       ? batteryEstimateAvailable
-        ? `Remain at the current position for ${holdExtraMinutes} min, then reassess. Projected battery after the hold and completing the route: ${holdBatteryPct}% (reserve ${aircraft.min_reserve_pct}%).`
-        : "Remain at the current position and reassess; battery reserve cannot be verified with the available telemetry."
+        ? `Fly the shortest modeled path away from the threat${
+            escapeMinutes > 0 ? ` (~${escapeMinutes} min)` : ""
+          }, enter a 1.25 NM holding circuit, and reassess by ${reassessMinutes} min. Airborne holding is capped at ${maxAirborneHoldMinutes} min; projected arrival battery is ${holdBatteryPct}% (reserve ${aircraft.min_reserve_pct}%).`
+        : "Exit the threat toward a bounded holding circuit and reassess; battery reserve cannot be verified with the available telemetry."
       : `Wait on the ground for ${holdExtraMinutes} min, then reassess before departure. Ground holding does not consume airborne battery.`,
   });
-
-  if (clearanceWaitMinutes > 0 && weatherClearAtStep) {
-    const clearHoldBattery = calcArrivalBatteryPct({
-      aircraft,
-      distanceNm: traveledDistanceNm + directRemainingNm,
-      headwindKt,
-      extraMinutes:
-        cumulativeExtraMinutes +
-        (isAirborne ? holdUntilClearMinutes : 0),
-    }).arrivalBatteryPct;
-    options.push({
-      id: isAirborne ? "hold_until_weather_clear" : "ground_hold_until_weather_clear",
-      kind: isAirborne ? "hold" : "ground_hold",
-      title: `${isAirborne ? "Hold" : "Wait"} Until Weather Clears (~${holdUntilClearMinutes} min)`,
-      feasible:
-        batteryEstimateAvailable &&
-        clearHoldBattery >= aircraft.min_reserve_pct,
-      extra_minutes: holdUntilClearMinutes,
-      resulting_battery_pct: isAirborne ? clearHoldBattery : directArrivalBatteryPct,
-      holding_until_weather_clear: true,
-      clearance_wait_minutes: clearanceWaitMinutes,
-      estimated_lap_count: isAirborne ? clearanceLaps : 0,
-      expected_risk_after_clear: 0,
-      expected_peak_risk: 0,
-      route_waypoints:
-        aircraftPos && destination ? [aircraftPos, destination] : null,
-      detail:
-        `Modeled active weather expires in ~${clearanceWaitMinutes} min. ` +
-        `${isAirborne ? `${clearanceLaps} hold lap(s) use modeled energy and leave ${clearHoldBattery}% projected arrival battery.` : "Ground wait consumes no airborne battery."} ` +
-        `Proceed only after the expiration window is confirmed and reserve remains above ${aircraft.min_reserve_pct}%.`,
-    });
-  }
 
   // Explicit risky option so pilots/testers can experience "bad" choices
   if (aircraftPos && destination && !forecastOnly) {

@@ -170,6 +170,9 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("isStatewideFrameReady"));
   assert.ok(html.includes("activeWeatherFrameKey !== frameCacheKey"));
   assert.ok(html.includes("syncDrawerForMode"));
+  assert.ok(html.includes("Airborne holding is limited to 10 total minutes"));
+  assert.ok(html.includes("activeHoldingPlan"));
+  assert.ok(html.includes("holdReassessmentMinute !== null"));
   assert.ok(html.includes('id="timelinePanelTitle"'));
   assert.ok(html.includes("Pin Summary (Weather Mode)"));
   assert.ok(html.includes("weatherEvents = scenario.cells.map((cell) => ({ ...cell }));"));

@@ -437,6 +437,47 @@ test("airborne hold reserve includes the hold interval and the remaining route",
   );
 });
 
+test("airborne holds are capped and route to a circuit outside the active threat", () => {
+  const event = {
+    active: true,
+    expired: false,
+    id: "WX-LONG",
+    position: { lat: 28.1, lon: -81.8 },
+    radiusNm: 14,
+    remainingMinutes: 90,
+    appliesAtAltitude: true,
+    headingDeg: 90,
+    speedKt: 6,
+    strengthProfile: "uniform",
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: severeWeather,
+    routeDistanceNm: 50,
+    flownDistanceNm: 10,
+    flightHeadingDeg: 65,
+    dataAgeMinutes: 5,
+    aircraftPos: event.position,
+    origin,
+    destination,
+    intersectingEvent: event,
+    activeEventSnapshots: [event],
+  });
+  const holds = risk.pilot_options.filter(
+    (option) => option.kind === "hold"
+  );
+  assert.equal(holds.length, 1);
+  assert.ok(holds[0].extra_minutes <= 10);
+  assert.equal(holds[0].max_airborne_hold_minutes, 10);
+  assert.ok(holds[0].route_waypoints.length >= 8);
+  assert.ok(holds[0].hold_loiter_minutes > 0);
+  const holdingFix = holds[0].route_waypoints[1];
+  assert.ok(
+    distanceNmBetween(holdingFix, event.position) >
+      event.radiusNm + 2
+  );
+});
+
 test("risk reserve check uses estimated battery at destination, not only battery already spent", () => {
   const risk = computeSegmentRisk({
     aircraft: {

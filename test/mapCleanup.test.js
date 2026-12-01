@@ -38,6 +38,7 @@ function setup() {
     pausedForPrompt: true,
     previousFlightEntrySnapshot: { score: 60 },
     activeManeuverPlan: { title: "Divert" },
+    activeHoldingPlan: { startMinute: 4, endMinute: 10, waypoints: [] },
     decisionEventHistory: [{ minute: 4 }],
     decidedTriggersByMinute: new Map([["hazard", 4]]),
     trailByMinute: new Map([[4, { lat: 28, lon: -81 }]]),
@@ -128,6 +129,7 @@ function assertClean(context) {
   assert.equal(context.pendingPrompt, null);
   assert.equal(context.pausedForPrompt, false);
   assert.equal(context.activeManeuverPlan, null);
+  assert.equal(context.activeHoldingPlan, null);
   assert.equal(context.decisionEventHistory.length, 0);
 }
 
