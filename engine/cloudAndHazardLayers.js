@@ -348,6 +348,8 @@ export function inferLiveHazardZones({
     const hazardType = String(record.hazardType || "").toLowerCase();
     zones.push({
       id: `INF-${String(record.sourceId || record.product || zoneIndex).replace(/[^A-Z0-9-]/gi, "-")}-${zoneIndex}`,
+      sourceId: record.sourceId || null,
+      product: record.product || null,
       origin: "inferred-live",
       hazardType:
         hazardType.includes("conv")

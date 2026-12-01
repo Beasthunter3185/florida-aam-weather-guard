@@ -9,6 +9,7 @@ import {
   classifyReportTiming,
   verticalClearanceFt,
 } from "./weatherState.js";
+import { applyAdvisoryNowcastAtMinute } from "./nowcast.js";
 
 function timestampMs(value) {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
@@ -83,6 +84,9 @@ function flightCategory(visibilitySm, ceilingFt) {
 }
 
 function movedZone(zone, minute) {
+  if (zone.projected === true && Number.isFinite(zone.motionConfidence)) {
+    return applyAdvisoryNowcastAtMinute(zone, minute);
+  }
   const bearingDeg =
     typeof zone.headingDeg === "number" ? zone.headingDeg : 90;
   const speedKt =

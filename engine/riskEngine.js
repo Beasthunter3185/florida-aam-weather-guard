@@ -1293,6 +1293,16 @@ export function normalizeWeatherEvent(raw, idx = 0) {
     visib: safeNum(raw?.visib, presetBase.visib),
     ceiling_ft: safeNum(raw?.ceiling_ft, presetBase.ceiling_ft),
     wxString: raw?.wxString !== undefined ? String(raw.wxString) : presetBase.wxString,
+    growthRateNmPerHour: Math.min(
+      8,
+      Math.max(-8, safeNum(raw?.growthRateNmPerHour, 0))
+    ),
+    motionConfidence: Math.min(
+      1,
+      Math.max(0, safeNum(raw?.motionConfidence, 0))
+    ),
+    motionStatus:
+      String(raw?.motionStatus || "steady"),
     minAltFt,
     maxAltFt,
   };
@@ -1330,6 +1340,13 @@ export function evaluateWeatherEventAtTime(event, elapsedMinutes) {
       ? event.startRadiusNm + (event.endRadiusNm - event.startRadiusNm) * progress
       : event.startRadiusNm;
   const radiusNm = Number((baseRadiusNm * (expired ? 0.5 : lifeDecayRatio)).toFixed(1));
+  const growthRateNm =
+    (Number(event.growthRateNmPerHour) || 0) *
+    (Math.max(0, clampedRel) / 60);
+  const growthAdjustedRadiusNm = Math.max(
+    2,
+    Number((radiusNm + growthRateNm).toFixed(1))
+  );
 
   return {
     id: event.id,
@@ -1353,7 +1370,7 @@ export function evaluateWeatherEventAtTime(event, elapsedMinutes) {
     progress: Number(progress.toFixed(2)),
     remainingMinutes,
     position,
-    radiusNm,
+    radiusNm: growthAdjustedRadiusNm,
   };
 }
 

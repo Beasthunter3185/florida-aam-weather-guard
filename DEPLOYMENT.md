@@ -111,6 +111,23 @@ their exact radius, motion, duration, and altitude band. Live-only mode locks
 custom editing and ignores preserved custom cells for scoring until a
 custom-capable mode is selected.
 
+## Advisory and radar nowcasting
+
+Live mode persists G-AIRMET/SIGMET and decoded radar-cell snapshots under the
+configured weather cache directory for 90 minutes. The server samples weather
+every 10 minutes after the first live request (`NOWCAST_SAMPLE_INTERVAL_MS`
+can override the interval, minimum 5 minutes). Advisory motion requires
+consistent repeated source IDs; PIREPs corroborate confidence but are never
+chained into a movement track.
+
+For an MRMS-derived cell feed, set `MRMS_CELL_FEED_URL` to an endpoint returning
+GeoJSON Feature/FeatureCollection data. Each feature should provide a polygon
+and `cellId`, `observedAt`, optional `reflectivityDbz`, and optional
+`minAltFt`/`maxAltFt`. The repository remains responsible only for deterministic
+tracking; the external decoder/provider must convert GRIB2 MRMS data to the
+documented GeoJSON shape. Current, projected, confidence, and validation fields
+are deterministic; Gemini only summarizes them.
+
 Decision prompts cluster same-category overlapping hazards and use a short
 cooldown plus risk hysteresis so minor score movement does not repeatedly pause
 playback. Candidate routes may include deterministic lateral low-risk corridors;

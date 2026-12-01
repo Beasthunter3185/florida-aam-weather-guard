@@ -51,6 +51,15 @@
     }
     .top-banner p { color: #e3f2ff; }
     .top-banner .pick-row { justify-content: flex-end; }
+    #cannedScenarioButtons {
+      align-items: center;
+      align-self: center;
+      min-height: 40px;
+    }
+    #cannedScenarioButtons button,
+    #cannedScenarioButtons .consumer-badge {
+      margin-top: 0;
+    }
     .top-banner button {
       color: #1e293b;
       background: #f8fafc;
@@ -273,7 +282,7 @@
       border-radius: 0 999px 999px 0;
     }
     .left-drawer-tab.open {
-      left: calc(25vw - 44px);
+      left: var(--left-drawer-width, 360px);
     }
     .right-drawer-tab {
       right: 0;
@@ -369,20 +378,9 @@
       color: #0f294a;
       font-size: 0.82rem;
       line-height: 1.55;
-      touch-action: none;
-      cursor: grab;
-      user-select: none;
-    }
-    .weather-probe-readout.dragging {
-      cursor: grabbing;
-    }
-    .pin-summary-toggle {
-      position: absolute;
-      z-index: 710;
-      margin: 0;
-      padding: 0.28rem 0.55rem;
-      border-radius: 999px;
-      font-size: 0.72rem;
+      touch-action: auto;
+      cursor: default;
+      user-select: text;
     }
     .timeline-collapsed {
       display: none;
@@ -455,6 +453,8 @@
     .map-timeline-layout {
       display: block;
       position: relative;
+      min-width: 0;
+      overflow-x: clip;
     }
     .map-timeline-layout > #map {
       height: calc(100vh - 235px);
@@ -533,6 +533,30 @@
       padding-left: 1.35rem;
     }
     .briefing-output p { margin: 0.35rem 0; }
+    .ai-briefing-card {
+      margin-top: 0.65rem;
+      padding: 0.75rem;
+      border: 1px solid #93c5fd;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #f8fbff, #eef6ff);
+    }
+    .ai-briefing-card .panel-header {
+      align-items: flex-start;
+      margin-bottom: 0.45rem;
+    }
+    .ai-briefing-card .briefing-output {
+      margin-top: 0.55rem;
+      box-shadow: none;
+      min-height: 4rem;
+      max-height: 18rem;
+      overflow: auto;
+    }
+    .ai-briefing-disclosure {
+      max-width: 34rem;
+      color: #475569;
+      font-size: 0.78rem;
+      line-height: 1.4;
+    }
     .frat-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -681,8 +705,19 @@
       box-sizing: border-box;
       min-width: 0;
       max-height: 45%;
-      overflow: auto;
+      overflow-x: auto;
+      overflow-y: hidden;
       transition: left 180ms ease, right 180ms ease;
+    }
+    #layerControlsPanel .airport-size-legend {
+      position: static;
+      display: inline-flex;
+      align-items: center;
+      margin-right: auto;
+      box-shadow: none;
+      background: transparent;
+      color: #f8fbff;
+      padding: 0;
     }
     #layerControlsPanel .panel-header {
       align-items: center;
@@ -719,6 +754,9 @@
       color: #1e293b;
       background: #f8fafc;
       border: 1px solid #cbd5e1;
+    }
+    .leaflet-control-zoom.hud-separated {
+      z-index: 815;
     }
     .legend-panel {
       position: absolute;
@@ -877,7 +915,7 @@
         min-width: 0;
       }
       .left-drawer-tab.open {
-        left: calc(min(82vw, 100% - 180px) - 44px);
+        left: var(--left-drawer-width, min(82vw, calc(100% - 180px)));
       }
       .right-drawer-tab.open {
         right: min(82vw, calc(100% - 180px));
@@ -1263,6 +1301,10 @@
             Airports &amp; zones
           </label>
           <label class="inline-check">
+            <input type="checkbox" id="showAirportMarkersToggle" checked />
+            Airport markers
+          </label>
+          <label class="inline-check">
             <input type="checkbox" id="showObservedToggle" />
             Observed Reports
           </label>
@@ -1288,6 +1330,7 @@
           </label>
           <button type="button" id="clearCanvasBtn" title="Clear flight trails and maneuver overlays, and restart playback without changing your setup.">Clear Canvas</button>
           <button type="button" id="resetFloatingControlsBtn">Reset Controls</button>
+          <button type="button" id="pinSummaryToggleBtn" aria-expanded="true" aria-controls="weatherProbeReadout">Hide Pin Summary</button>
         </div>
         <div class="airport-size-legend" id="airportSizeLegend">
           Airports <span class="airport-size-dot large"></span>Large
@@ -1308,8 +1351,6 @@
     <div id="weatherProbeReadout" class="weather-probe-readout">
       Weather Probe · Central Florida · Waiting for conditions
     </div>
-    <button type="button" id="pinSummaryToggleBtn" class="pin-summary-toggle" aria-expanded="true" aria-controls="weatherProbeReadout">Minimize Pin Summary</button>
-
     <div class="panel" id="timelineDrawerContent">
       <div class="panel-header">
         <strong>Interactive Flight Timeline &amp; Decision Prompt</strong>
@@ -1348,10 +1389,27 @@
           </select>
         </label>
       </div>
-      <button type="button" id="briefingBtn" class="flight-only hidden" disabled>Regenerate Briefing</button>
-      <div id="decisionEventLog" class="step-summary" role="log" aria-live="polite">
-        Decision &amp; Event Log: no prompt history yet.
-      </div>
+      <section class="ai-briefing-card flight-only" aria-labelledby="aiBriefingTitle">
+        <div class="panel-header">
+          <div>
+            <strong id="aiBriefingTitle">AI Plain-English Flight Briefing</strong>
+            <div class="ai-briefing-disclosure">
+              Grounded summarization of deterministic assessment fields only.
+              Risk, routing, FRAT, and maneuver feasibility are calculated in the engine.
+            </div>
+          </div>
+          <button type="button" id="briefingBtn" disabled>Regenerate AI Briefing</button>
+        </div>
+        <div id="briefingOutput" class="briefing-output" aria-live="polite">
+          Assess a route to generate a condensed whole-flight summary.
+        </div>
+      </section>
+      <details class="step-summary" id="decisionEventDetails">
+        <summary>Event Prompt History</summary>
+        <div id="decisionEventLog" role="log" aria-live="polite">
+          No prompt history yet.
+        </div>
+      </details>
       <div id="decisionPromptPanel" class="decision-box hidden"></div>
       <div id="stepSummary" class="step-summary">
         Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps and inspect optimal reroutes.
@@ -1404,8 +1462,8 @@
           Distance: 46.0 NM · Heading: 055°
         </div>
         <div class="pick-row">
-          <button type="button" id="applyRouteCoordinatesBtn">Apply Coordinates</button>
-          <button type="button" id="syncRouteBtn">Sync from Map</button>
+          <button type="button" id="applyRouteCoordinatesBtn" title="Use the typed latitude/longitude values to create custom origin and destination pins.">Apply Typed Coordinates</button>
+          <button type="button" id="syncRouteBtn" title="Copy the current selected airport or map-pin coordinates into the coordinate fields.">Copy Pins to Fields</button>
         </div>
       </div>
     </div>
@@ -1420,22 +1478,10 @@
   <div id="fratCard" class="frat-grid flight-only">
     <div class="frat-card">Run an assessment to auto-fill PAVE factors.</div>
   </div>
-  <h3 class="flight-only">5-Bucket Maneuver Classification</h3>
-  <div id="maneuverCard" class="frat-grid flight-only">
-    <div class="maneuver-card">Run an assessment to classify maneuvers.</div>
-  </div>
   <div class="disclaimer-bar flight-only">
     <strong>Scope &amp; Pilot Authority:</strong> Runway length/surface, NOTAMs,
     ATC clearances, lighting, and charging/vertiport availability are not modeled.
   </div>
-  <h3 class="flight-only">Florida Airport Weather &amp; Forecast</h3>
-  <pre id="weatherProductSummary" class="result-summary flight-only">Airport weather and forecast frames appear after a live assessment.</pre>
-
-  <h2 class="flight-only">Plain-English Briefing</h2>
-  <div id="briefingOutput" class="briefing-output flight-only">
-    Run an assessment first, then click "Generate Plain-English Briefing".
-  </div>
-
   <script
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
     crossorigin=""
@@ -1665,6 +1711,17 @@
     const weatherPointReadout = document.getElementById("weatherPointReadout");
     const pinSummaryToggleBtn =
       document.getElementById("pinSummaryToggleBtn");
+    pinSummaryToggleBtn.addEventListener("click", () => {
+      const collapsed = !weatherProbeReadout.classList.contains("hidden");
+      weatherProbeReadout.classList.toggle("hidden", collapsed);
+      pinSummaryToggleBtn.textContent =
+        collapsed ? "Show Pin Summary" : "Hide Pin Summary";
+      pinSummaryToggleBtn.setAttribute(
+        "aria-expanded",
+        collapsed ? "false" : "true"
+      );
+      window.nudgeFloatingControls?.();
+    });
     const toggleTimelineControlsBtn =
       document.getElementById("toggleTimelineControlsBtn");
     const timelineControlsBody =
@@ -1675,34 +1732,14 @@
       document.getElementById("weatherLegendPanel");
     const output = document.getElementById("output");
     const fratCard = document.getElementById("fratCard");
-    const maneuverCard = document.getElementById("maneuverCard");
-    const weatherProductSummary = document.getElementById("weatherProductSummary");
+    const weatherProductSummary = {
+      textContent: "",
+      innerHTML: "",
+    };
     const briefingBtn = document.getElementById("briefingBtn");
     const briefingOutput = document.getElementById("briefingOutput");
     const statewideCloudReadout = document.getElementById("statewideCloudReadout");
     const weatherModeBtn = document.getElementById("weatherModeBtn");
-    let pinSummaryCollapsed = false;
-    function applyPinSummaryState() {
-      weatherProbeReadout.classList.toggle(
-        "hidden",
-        currentWorkspaceMode !== "weather" || pinSummaryCollapsed
-      );
-      pinSummaryToggleBtn.textContent =
-        pinSummaryCollapsed ? "Show Pin Summary" : "Minimize Pin Summary";
-      pinSummaryToggleBtn.setAttribute(
-        "aria-expanded",
-        pinSummaryCollapsed ? "false" : "true"
-      );
-      window.updateMapAnchors?.();
-    }
-    pinSummaryToggleBtn.addEventListener("click", () => {
-      pinSummaryCollapsed = !pinSummaryCollapsed;
-      if (pinSummaryToggleBtn.getAttribute("aria-expanded") === "true") {
-        weatherProbeReadout.classList.remove("hidden");
-      } else {
-        weatherProbeReadout.classList.add("hidden");
-      }
-    });
     toggleTimelineControlsBtn.addEventListener("click", () => {
       const collapsed =
         timelineControlsBody.classList.toggle("timeline-collapsed");
@@ -1717,6 +1754,8 @@
     const aircraftRatingProfile = document.getElementById("aircraftRatingProfile");
     const cruiseAltitudeProfile = document.getElementById("cruiseAltitudeProfile");
     const showAirportsToggle = document.getElementById("showAirportsToggle");
+    const showAirportMarkersToggle =
+      document.getElementById("showAirportMarkersToggle");
     const showObservedToggle = document.getElementById("showObservedToggle");
     const showForecastToggle = document.getElementById("showForecastToggle");
     const showModeledToggle = document.getElementById("showModeledToggle");
@@ -2398,16 +2437,15 @@
             weatherProbeMarker.addTo(map);
           }
         }
-        weatherProbeReadout.classList.toggle(
-          "hidden",
-          pinSummaryToggleBtn.getAttribute("aria-expanded") !== "true"
-        );
+        weatherProbeReadout.classList.remove("hidden");
+        pinSummaryToggleBtn.textContent = "Hide Pin Summary";
+        pinSummaryToggleBtn.setAttribute("aria-expanded", "true");
         weatherPointReadout.classList.remove("hidden");
         if (typeof aircraftMarker !== "undefined") {
           if (map.hasLayer(aircraftMarker)) map.removeLayer(aircraftMarker);
         }
         if (typeof originMarker !== "undefined") {
-          setEndpointMarkersVisible(false);
+          setEndpointMarkersVisible(true);
         }
         loadStatewideWeather();
       } else {
@@ -2425,6 +2463,8 @@
           }
         }
         weatherProbeReadout.classList.add("hidden");
+        pinSummaryToggleBtn.textContent = "Show Pin Summary";
+        pinSummaryToggleBtn.setAttribute("aria-expanded", "false");
         weatherPointReadout.classList.add("hidden");
         if (typeof aircraftMarker !== "undefined") {
           if (!map.hasLayer(aircraftMarker)) aircraftMarker.addTo(map);
@@ -4359,17 +4399,22 @@
       }
 
       const updateMapAnchors = () => {
-        const leftOpen =
-          leftDrawer.classList.contains("open");
-        const rightOpen =
-          rightDrawer.classList.contains("open");
-        const leftWidth =
-          leftOpen ? leftDrawer.offsetWidth : 0;
-        const rightWidth =
-          rightOpen ? rightDrawer.offsetWidth : 0;
+        const stageRect = stage.getBoundingClientRect();
+        const leftDrawerRect =
+          leftDrawer.getBoundingClientRect();
+        const rightDrawerRect =
+          rightDrawer.getBoundingClientRect();
+        const leftVisible =
+          Math.max(0, leftDrawerRect.right - stageRect.left);
+        const rightVisible =
+          Math.max(0, stageRect.right - rightDrawerRect.left);
         rightTab.style.setProperty(
           "--right-drawer-width",
           `${rightDrawer.offsetWidth}px`
+        );
+        leftTab.style.setProperty(
+          "--left-drawer-width",
+          `${leftDrawer.offsetWidth}px`
         );
         const legendToggle =
           document.getElementById("legendToggleBtn");
@@ -4379,60 +4424,54 @@
           document.querySelector(".leaflet-control-zoom");
         const statBubble =
           document.getElementById("weatherProbeReadout");
-        const pinToggle =
-          document.getElementById("pinSummaryToggleBtn");
         const layerControls =
           document.getElementById("layerControlsPanel");
         const detailPanel =
           document.getElementById("mapDetailPanel");
         if (legendToggle) {
           legendToggle.style.left =
-            `${leftOpen ? leftWidth + 15 : 15}px`;
+            `${leftVisible + 15}px`;
+          legendToggle.style.top = "15px";
         }
         if (legendPanel) {
           legendPanel.style.left =
-            `${leftOpen ? leftWidth + 15 : 15}px`;
+            `${leftVisible + 15}px`;
             legendPanel.style.maxWidth =
-              `${Math.max(0, stage.clientWidth - leftWidth - rightWidth - 30)}px`;
+              `${Math.max(0, stage.clientWidth - leftVisible - rightVisible - 30)}px`;
         }
         if (zoomControl) {
+          zoomControl.classList.add("hud-separated");
           zoomControl.style.position =
             "absolute";
-          zoomControl.style.top = "22px";
+          zoomControl.style.top = "72px";
           zoomControl.style.bottom = "auto";
           zoomControl.style.right = "auto";
           zoomControl.style.left =
-            `${leftOpen ? leftWidth + 15 : 15}px`;
+            `${leftVisible + 4}px`;
         }
         if (statBubble) {
           statBubble.style.maxWidth =
-            `${Math.max(0, Math.min(320, stage.clientWidth - leftWidth - rightWidth - 30))}px`;
-          statBubble.style.top =
-            "22px";
+            `${Math.max(0, Math.min(320, stage.clientWidth - leftVisible - rightVisible - 30))}px`;
+          statBubble.style.top = "22px";
+          statBubble.style.left = "auto";
           statBubble.style.right =
-            `${rightOpen ? rightWidth + 15 : 15}px`;
-          statBubble.style.left =
-            "auto";
-        }
-        if (pinToggle) {
-          pinToggle.style.right =
-            `${rightOpen ? rightWidth + 15 : 15}px`;
-          pinToggle.style.top =
-            weatherProbeReadout.classList.contains("hidden")
-              ? "22px"
-              : `${weatherProbeReadout.offsetHeight + 30}px`;
-          pinToggle.style.left = "auto";
+            `${rightVisible + 15}px`;
         }
         if (layerControls) {
           layerControls.style.left =
-            `${leftWidth + 15}px`;
+            `${leftVisible + 15}px`;
           layerControls.style.right =
-            `${rightWidth + 15}px`;
+            `${rightVisible + 15}px`;
+          const legend = document.getElementById("airportSizeLegend");
+          if (legend) {
+            legend.style.order = "3";
+          }
         }
         if (detailPanel) {
-          detailPanel.style.right = `${rightWidth + 15}px`;
+          detailPanel.style.right =
+            `${rightVisible + 15}px`;
           detailPanel.style.maxWidth =
-            `${Math.max(260, stage.clientWidth - leftWidth - rightWidth - 30)}px`;
+            `${Math.max(260, stage.clientWidth - leftVisible - rightVisible - 30)}px`;
         }
       };
       window.updateMapAnchors =
@@ -4453,8 +4492,6 @@
       for (const id of [
         "output",
         "fratCard",
-        "maneuverCard",
-        "briefingOutput",
       ]) {
         const element = document.getElementById(id);
         if (element) rightContent.append(element);
@@ -4486,6 +4523,10 @@
         tab.classList.toggle("open", open);
         tab.style.setProperty(
           "--right-drawer-width",
+          `${drawer.offsetWidth}px`
+        );
+        tab.style.setProperty(
+          "--left-drawer-width",
           `${drawer.offsetWidth}px`
         );
         tab.setAttribute("aria-expanded", open ? "true" : "false");
@@ -4539,320 +4580,18 @@
     }
     setupSlidingDrawers();
     function setupFloatingControlPhysics() {
-      const mapElement = document.getElementById("map");
-      const stageElement =
-        document.querySelector(".map-timeline-layout");
       const statBubble =
         document.getElementById("weatherProbeReadout");
       const zoomControl =
         document.querySelector(".leaflet-control-zoom");
-      const leftDrawer =
-        document.getElementById("weatherDrawer");
-      const rightDrawer =
-        document.getElementById("decisionDrawer");
       const resetButton =
         document.getElementById("resetFloatingControlsBtn");
-      if (!mapElement || !stageElement) return;
-
-      const states = new Map();
-
-      function openDrawerWidth(drawer) {
-        if (!drawer || !drawer.classList.contains("open")) return 0;
-        return drawer.offsetWidth || 0;
-      }
-
-      function clamp(value, min, max) {
-        if (max < min) return min;
-        return Math.max(min, Math.min(max, value));
-      }
-
-      function getDefaults(kind) {
-        const mapRect = mapElement.getBoundingClientRect();
-        const stageRect = stageElement.getBoundingClientRect();
-        if (kind === "stat") {
-          const bubbleWidth =
-            statBubble?.offsetWidth || 260;
-          const bubbleHeight =
-            statBubble?.offsetHeight || 110;
-          const leftOpen =
-            openDrawerWidth(leftDrawer);
-          const rightOpen =
-            openDrawerWidth(rightDrawer);
-          const mapLeft =
-            mapRect.left - stageRect.left;
-          const mapTop =
-            mapRect.top - stageRect.top;
-          const safeLeft =
-            mapLeft + leftOpen + 15;
-          const safeRight =
-            mapLeft +
-            mapRect.width -
-            rightOpen -
-            bubbleWidth -
-            15;
-          const safeTop =
-            mapTop + 22;
-          const safeBottom =
-            mapTop +
-            mapRect.height -
-            bubbleHeight -
-            15;
-          return {
-            x: clamp(safeRight, safeLeft, safeRight),
-            y: clamp(safeTop, safeTop, safeBottom),
-            safe: {
-              left: safeLeft,
-              right: safeRight,
-              top: safeTop,
-              bottom: safeBottom,
-            },
-          };
-        }
-        const zoomWidth =
-          zoomControl?.offsetWidth || 34;
-        const zoomHeight =
-          zoomControl?.offsetHeight || 62;
-        const safeLeft =
-          openDrawerWidth(leftDrawer) + 15;
-        const safeRight =
-          mapElement.clientWidth -
-          openDrawerWidth(rightDrawer) -
-          zoomWidth -
-          15;
-        const safeTop = 65;
-        const safeBottom =
-          mapElement.clientHeight -
-          zoomHeight -
-          15;
-        return {
-          x: clamp(safeLeft, safeLeft, safeRight),
-          y: clamp(safeTop, safeTop, safeBottom),
-          safe: {
-            left: safeLeft,
-            right: safeRight,
-            top: safeTop,
-            bottom: safeBottom,
-          },
-        };
-      }
-
-      function refreshSafePosition(state, kind, animate = true) {
-        const defaults =
-          getDefaults(kind);
-        if (animate) {
-          state.vx = 0;
-          state.vy = 0;
-        }
-        state.safe = defaults.safe;
-        state.x =
-          clamp(
-            state.x,
-            defaults.safe.left,
-            defaults.safe.right
-          );
-        state.y =
-          clamp(
-            state.y,
-            defaults.safe.top,
-            defaults.safe.bottom
-          );
-        applyPosition(state, kind);
-      }
-
-      function applyPosition(state, kind) {
-        if (kind === "stat") {
-          state.element.style.left =
-            `${state.x}px`;
-          state.element.style.top =
-            `${state.y}px`;
-          state.element.style.right =
-            "auto";
-        } else if (state.element) {
-          state.element.style.left =
-            `${state.x}px`;
-          state.element.style.top =
-            `${state.y}px`;
-          state.element.style.bottom =
-            "auto";
-          state.element.style.right =
-            "auto";
-        }
-      }
-
-      function initializeElement(element, kind) {
-        if (!element) return null;
-        const defaults =
-          getDefaults(kind);
-        const state = {
-          element,
-          kind,
-          x: defaults.x,
-          y: defaults.y,
-          vx: 0,
-          vy: 0,
-          dragging: false,
-          startX: 0,
-          startY: 0,
-          pointerX: 0,
-          pointerY: 0,
-          startTime: 0,
-          moved: false,
-          safe: defaults.safe,
-        };
-        states.set(kind, state);
-        applyPosition(state, kind);
-        element.classList.toggle(
-          "hud-draggable",
-          kind === "zoom"
-        );
-        element.addEventListener("pointerdown", (event) => {
-          if (kind === "zoom" && event.target.closest("a, button")) return;
-          state.dragging = false;
-          state.moved = false;
-          state.startX = state.x;
-          state.startY = state.y;
-          state.pointerX = event.clientX;
-          state.pointerY = event.clientY;
-          state.startTime = performance.now();
-          state.vx = 0;
-          state.vy = 0;
-          element.setPointerCapture?.(event.pointerId);
-          element.classList.add("dragging");
-        });
-        element.addEventListener("pointermove", (event) => {
-          if (
-            !element.hasPointerCapture?.(event.pointerId)
-          ) return;
-          const dx =
-            event.clientX - state.pointerX;
-          const dy =
-            event.clientY - state.pointerY;
-          if (
-            !state.moved &&
-            Math.hypot(dx, dy) < 5
-          ) return;
-          state.moved = true;
-          state.dragging = true;
-          const elapsed =
-            Math.max(
-              16,
-              performance.now() - state.startTime
-            );
-          state.vx =
-            dx / elapsed;
-          state.vy =
-            dy / elapsed;
-          state.x =
-            clamp(
-              state.startX + dx,
-              state.safe.left,
-              state.safe.right
-            );
-          state.y =
-            clamp(
-              state.startY + dy,
-              state.safe.top,
-              state.safe.bottom
-            );
-          applyPosition(state, kind);
-          if (kind === "zoom") {
-            event.preventDefault();
-          }
-        });
-        element.addEventListener("pointerup", (event) => {
-          element.releasePointerCapture?.(event.pointerId);
-          element.classList.remove("dragging");
-          if (!state.moved) return;
-          const defaults =
-            getDefaults(kind);
-          const homeDistance =
-            Math.hypot(
-              state.x - defaults.x,
-              state.y - defaults.y
-            );
-          if (homeDistance < 42) {
-            state.x = defaults.x;
-            state.y = defaults.y;
-            state.vx = 0;
-            state.vy = 0;
-            applyPosition(state, kind);
-          }
-        });
-        element.addEventListener("pointercancel", () => {
-          element.classList.remove("dragging");
-          state.dragging = false;
-        });
-        return state;
-      }
-
-      if (statBubble) {
-        initializeElement(statBubble, "stat");
-      }
-      if (zoomControl) {
-        initializeElement(zoomControl, "zoom");
-      }
-
-      function animationLoop() {
-        for (const [kind, state] of states.entries()) {
-          if (state.dragging) continue;
-          const moving =
-            Math.abs(state.vx) > 0.05 ||
-            Math.abs(state.vy) > 0.05;
-          if (!moving) continue;
-          state.x += state.vx * 16;
-          state.y += state.vy * 16;
-          state.vx *= 0.88;
-          state.vy *= 0.88;
-          const defaults =
-            getDefaults(kind);
-          let bounced = false;
-          if (state.x < defaults.safe.left) {
-            state.x = defaults.safe.left;
-            state.vx = -state.vx * 0.28;
-            bounced = true;
-          } else if (state.x > defaults.safe.right) {
-            state.x = defaults.safe.right;
-            state.vx = -state.vx * 0.28;
-            bounced = true;
-          }
-          if (state.y < defaults.safe.top) {
-            state.y = defaults.safe.top;
-            state.vy = -state.vy * 0.28;
-            bounced = true;
-          } else if (state.y > defaults.safe.bottom) {
-            state.y = defaults.safe.bottom;
-            state.vy = -state.vy * 0.28;
-            bounced = true;
-          }
-          applyPosition(state, kind);
-          if (bounced) {
-            state.vx *= 0.75;
-            state.vy *= 0.75;
-          }
-        }
-        window.requestAnimationFrame(animationLoop);
-      }
-      window.requestAnimationFrame(animationLoop);
-
+      statBubble?.classList.remove("hud-draggable", "dragging");
+      zoomControl?.classList.remove("hud-draggable", "dragging");
       window.nudgeFloatingControls =
-        () => {
-          for (const [kind, state] of states.entries()) {
-            refreshSafePosition(state, kind, true);
-          }
-        };
-
+        () => window.updateMapAnchors?.();
       window.resetFloatingControls =
-        () => {
-          for (const [kind, state] of states.entries()) {
-            const defaults =
-              getDefaults(kind);
-            state.x = defaults.x;
-            state.y = defaults.y;
-            state.vx = 0;
-            state.vy = 0;
-            applyPosition(state, kind);
-          }
-        };
+        () => window.updateMapAnchors?.();
 
       resetButton?.addEventListener(
         "click",
@@ -5233,10 +4972,15 @@
     showAirportsToggle.addEventListener("change", () => {
       if (showAirportsToggle.checked) {
         if (!map.hasLayer(stationZoneGroup)) stationZoneGroup.addTo(map);
-        if (!map.hasLayer(airportMarkerGroup)) airportMarkerGroup.addTo(map);
       } else {
         if (map.hasLayer(stationZoneGroup)) map.removeLayer(stationZoneGroup);
-        if (map.hasLayer(airportMarkerGroup)) map.removeLayer(airportMarkerGroup);
+      }
+    });
+    showAirportMarkersToggle.addEventListener("change", () => {
+      if (showAirportMarkersToggle.checked) {
+        if (!map.hasLayer(airportMarkerGroup)) airportMarkerGroup.addTo(map);
+      } else if (map.hasLayer(airportMarkerGroup)) {
+        map.removeLayer(airportMarkerGroup);
       }
     });
     for (const toggle of [
@@ -5357,7 +5101,7 @@
 
     function resetBranchedFlightState() {
       flightHasStarted = false;
-      setEndpointMarkersVisible(currentWorkspaceMode === "flight");
+      setEndpointMarkersVisible(true);
       extraFlightMinutes = 0;
       airborneHoldMinutesAccum = 0;
       holdReassessmentMinute = null;
@@ -5405,7 +5149,7 @@
         lastAssessment = null;
         output.textContent = "Assessment canceled. Evaluate Flight Risk to run again.";
         briefingBtn.disabled = true;
-        briefingOutput.textContent = "Run an assessment before generating a briefing.";
+        briefingOutput.textContent = "Assess a route before generating a briefing.";
         renderPreflightAndManeuverCards();
         renderWeatherProductSummary(0);
       }
@@ -5907,6 +5651,10 @@
 
     syncRouteBtn.addEventListener("click", () => {
       applyMapRouteMetrics();
+      originCoordsEl.textContent =
+        `${originPoint.name || originPoint.code} coordinates copied to fields`;
+      destCoordsEl.textContent =
+        `${destPoint.name || destPoint.code} coordinates copied to fields`;
     });
 
     function applyCoordinateInputs() {
@@ -5949,6 +5697,10 @@
       if (originSelect) originSelect.value = "CUSTOM";
       if (destSelect) destSelect.value = "CUSTOM";
       syncRouteVisualsAndMetrics();
+      originCoordsEl.textContent =
+        `Using custom origin at ${originLat.toFixed(5)}, ${originLon.toFixed(5)}`;
+      destCoordsEl.textContent =
+        `Using custom destination at ${destinationLat.toFixed(5)}, ${destinationLon.toFixed(5)}`;
     }
 
     applyRouteCoordinatesBtn.addEventListener("click", applyCoordinateInputs);
@@ -7755,8 +7507,11 @@
           `Why: ${zone.hazardReason || "Modeled weather cue"}\n` +
           `At your altitude: ${zone.altitudeRelevance || "Potentially relevant — vertical extent not reported; verify"}\n` +
           `Vertical band: ${formatHazardVerticalBand(zone)}\n` +
+          `${zone.projected ? `Motion nowcast: ${Math.round(zone.headingDeg || 0)}° at ${Math.round(zone.speedKt || 0)} kt · ${zone.motionStatus} · confidence ${Math.round((zone.motionConfidence || 0) * 100)}%\n` : ""}` +
+          `${zone.corroboration ? `Corroboration: ${zone.corroboration.status} (${zone.corroboration.metar_count} METAR, ${zone.corroboration.pirep_count} PIREP)\n` : ""}` +
           `Reported / issued: ${formatReportTime(timing.reportedAt)}${timing.ageMinutes === null ? "" : ` (${timing.ageMinutes}m ago)`}\n` +
           `Valid / expires: ${formatReportTime(timing.validFrom)} – ${formatReportTime(timing.validTo)}${timing.expiresInMinutes === null ? "" : timing.expired ? " · expired" : ` (${timing.expiresInMinutes}m remaining)`}\n` +
+          `${zone.projected ? `Extrapolated at T+${currentSimMinute}m from repeated advisory snapshots · uncertainty grows with lookahead\n` : ""}` +
           `Sources: ${(zone.sources || []).join(", ")}`;
         const color =
           zone.hazardType?.includes("ifr") ||
@@ -7771,7 +7526,7 @@
           weight: 2,
           fillColor: color,
           fillOpacity: timing.aging ? 0.09 : 0.16,
-          dashArray: "6, 4",
+          dashArray: zone.projected ? "10, 8" : "6, 4",
         })
           .addTo(inferredHazardGroup)
           .bindTooltip(
@@ -7785,6 +7540,19 @@
               detail.textContent
             );
           });
+        if (Array.isArray(zone.historyTrack) && zone.historyTrack.length > 1) {
+          L.polyline(
+            zone.historyTrack.map((point) => [point.lat, point.lon]),
+            {
+              pane: "hazardPane",
+              color,
+              weight: 2,
+              opacity: 0.55,
+              dashArray: "3, 6",
+              interactive: false,
+            }
+          ).addTo(inferredHazardGroup);
+        }
       }
     }
 
@@ -7878,55 +7646,6 @@
         }
       }
 
-      maneuverCard.replaceChildren();
-      const maneuvers = lastAssessment?.maneuver_classification;
-      if (!maneuvers?.classifications?.length) {
-        const empty = document.createElement("div");
-        empty.className = "maneuver-card";
-        empty.textContent = "Run an assessment to classify maneuvers.";
-        maneuverCard.appendChild(empty);
-        return;
-      }
-      for (const maneuver of maneuvers.classifications) {
-        const card = document.createElement("div");
-        card.className = "maneuver-card";
-        const title = document.createElement("strong");
-        title.textContent = maneuver.title || maneuver.id || "Maneuver";
-        card.appendChild(title);
-        card.appendChild(document.createElement("br"));
-        const badge = document.createElement("span");
-        const bucketClass =
-          maneuver.bucket === "Cannot Do" ||
-          maneuver.bucket === "Should Not Do"
-            ? "bucket-cannot"
-            : maneuver.bucket === "May Do"
-              ? "bucket-may"
-              : maneuver.bucket === "Must/Should Do"
-                ? "bucket-must"
-                : "bucket-can";
-        badge.className = `bucket ${bucketClass}`;
-        badge.textContent = `${maneuver.bucket}${maneuver.feasible ? "" : " · infeasible"}`;
-        card.appendChild(badge);
-        const detail = document.createElement("p");
-        const batteryDisplay =
-          maneuver.resulting_battery_pct === null ||
-          maneuver.resulting_battery_pct === undefined
-            ? "unknown"
-            : `${maneuver.battery_estimated ? "~" : ""}${maneuver.resulting_battery_pct}%${maneuver.battery_estimated ? " (est.)" : ""}`;
-        detail.textContent =
-          `+${maneuver.extra_minutes ?? 0} min · +${maneuver.extra_distance_nm ?? 0} NM · ` +
-          `${batteryDisplay} battery`;
-        card.appendChild(detail);
-        if (maneuver.holding_profile) {
-          const hold = document.createElement("p");
-          hold.textContent =
-            `${maneuver.holding_profile.lap_count} lap(s) · ` +
-            `${maneuver.holding_profile.wind_drift_nm_per_lap} NM drift/lap · ` +
-            `${maneuver.holding_profile.estimated_energy_burn_pct ?? "?"}% burn`;
-          card.appendChild(hold);
-        }
-        maneuverCard.appendChild(card);
-      }
     }
 
     function renderCorridorAndCloudLayers() {

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:ci": "node --test --test-concurrency=1"
   },
   "dependencies": {
     "@google/genai": "^1.52.0",

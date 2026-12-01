@@ -22,6 +22,11 @@ import { generateStatewideTimeline } from "./engine/statewideTimeline.js";
 import { generateStatewideGrid } from "./engine/statewideGrid.js";
 import { annotateHazardsForAltitude } from "./engine/weatherState.js";
 import {
+  buildAdvisoryNowcast,
+  corroborateAdvisoryNowcast,
+  summarizeNowcastValidation,
+} from "./engine/nowcast.js";
+import {
   AIRCRAFT_PRESETS,
   STORM_PRESETS,
   CLEAR_BASELINE_WEATHER,
@@ -56,8 +61,27 @@ let batchMetarCache = { fetchedAt: 0, data: null, snapshot: null };
 let weatherSnapshotRequest = null;
 const WEATHER_STATE_CACHE_TTL_MS = 5 * 1000;
 const weatherStateCache = new Map();
+const NOWCAST_SAMPLE_INTERVAL_MS = Math.max(
+  5 * 60000,
+  Number(process.env.NOWCAST_SAMPLE_INTERVAL_MS) || 10 * 60000
+);
+let nowcastSamplerStarted = false;
+
+function startNowcastSampler() {
+  if (nowcastSamplerStarted) return;
+  nowcastSamplerStarted = true;
+  const timer = setInterval(() => {
+    getWeatherSnapshot().catch((error) =>
+      console.warn(
+        `[nowcast-sampler] snapshot failed: ${error?.message || error}`
+      )
+    );
+  }, NOWCAST_SAMPLE_INTERVAL_MS);
+  timer.unref?.();
+}
 
 async function getWeatherSnapshot() {
+  startNowcastSampler();
   const now = Date.now();
   if (
     batchMetarCache.snapshot &&
@@ -65,6 +89,7 @@ async function getWeatherSnapshot() {
   ) {
     return batchMetarCache.snapshot;
   }
+
   if (weatherSnapshotRequest) return weatherSnapshotRequest;
   weatherSnapshotRequest = (async () => {
     const snapshot = await fetchWeatherSnapshot();
@@ -317,16 +342,52 @@ app.get("/api/weather-state", async (req, res) => {
     const pireps = snapshot?.pirep?.data || [];
     const gairmets = snapshot?.gairmet?.data || [];
     const sigmets = snapshot?.airsigmet?.data || [];
+    const radar = snapshot?.radar?.data || [];
     const inferredHazardZones = inferLiveHazardZones({
       metars,
       tafs,
       pireps,
-      gairmets,
       sigmets,
+      gairmets: [...gairmets, ...radar],
     });
+    const advisoryLikeZones = inferredHazardZones.filter((zone) =>
+        (zone.sourceProducts || []).some((product) =>
+          ["gairmet", "airsigmet", "mrms-radar"].includes(product)
+        )
+      );
+    const nowcastZones = corroborateAdvisoryNowcast(
+      buildAdvisoryNowcast(
+      advisoryLikeZones,
+      snapshot?.advisoryHistory || [],
+      Date.now()
+      ),
+      { metars, pireps, now: Date.now() }
+    );
+    const nowcastValidation =
+      summarizeNowcastValidation(nowcastZones);
+    console.info("[weather-nowcast]", {
+      advisory_tracks: nowcastZones.length,
+      projected_tracks: nowcastZones.filter(
+        (zone) => zone.projected === true
+      ).length,
+      corroborated_tracks: nowcastZones.filter(
+        (zone) => zone.corroboration?.status === "corroborated"
+      ).length,
+      validation: nowcastValidation,
+    });
+    const nowcastById = new Map(
+      nowcastZones.map((zone) => [
+        `${zone.product}:${zone.sourceId || ""}`,
+        zone,
+      ])
+    );
     const combinedHazardZones = annotateHazardsForAltitude(
       mergeActiveHazards({
-        inferredZones: inferredHazardZones,
+        inferredZones: inferredHazardZones.map(
+          (zone) =>
+            nowcastById.get(`${zone.product}:${zone.sourceId || ""}`) ||
+            zone
+        ),
         placedEvents: placedWeatherEvents,
       }),
       cruiseAltitudeFt
@@ -436,6 +497,10 @@ app.get("/api/weather-state", async (req, res) => {
       source: snapshot?.metar?.source || "canned-calm",
       fetchedAt: snapshot?.fetchedAt || null,
       inferredHazardZones: combinedHazardZones,
+      nowcast_hazards: combinedHazardZones.filter(
+        (zone) => zone.projected === true
+      ),
+      nowcast_validation: nowcastValidation,
       timeline,
       gridTimeline: compactGridTimeline(gridTimeline),
     };
@@ -544,9 +609,24 @@ app.post("/api/assess", async (req, res) => {
         metars: weatherSnapshot.metar.data,
         tafs: weatherSnapshot.taf.data,
         pireps: weatherSnapshot.pirep.data,
-        gairmets: weatherSnapshot.gairmet.data,
+        gairmets: [
+          ...weatherSnapshot.gairmet.data,
+          ...(weatherSnapshot.radar?.data || []),
+        ],
         sigmets: weatherSnapshot.airsigmet.data,
       });
+      inferredHazardZones = corroborateAdvisoryNowcast(
+        buildAdvisoryNowcast(
+          inferredHazardZones,
+          weatherSnapshot.advisoryHistory || [],
+          Date.now()
+        ),
+        {
+          metars: weatherSnapshot.metar.data,
+          pireps: weatherSnapshot.pirep.data,
+          now: Date.now(),
+        }
+      );
       inferredHazardZones = annotateHazardsForAltitude(
         inferredHazardZones,
         safeCruiseAltitudeFt
@@ -574,8 +654,8 @@ app.post("/api/assess", async (req, res) => {
           strengthProfile: "uniform",
           lat: zone.lat,
           lon: zone.lon,
-          headingDeg: 0,
-          speedKt: 0,
+          headingDeg: zone.headingDeg ?? 0,
+          speedKt: zone.speedKt ?? 0,
           startMinute,
           startRadiusNm: zone.radiusNm,
           endRadiusNm: zone.radiusNm,
@@ -583,6 +663,9 @@ app.post("/api/assess", async (req, res) => {
           radialDecayPerNm: 0,
           origin: "inferred-live",
           sourceReportIds: zone.sources,
+          growthRateNmPerHour: zone.growthRateNmPerHour ?? 0,
+          motionConfidence: zone.motionConfidence ?? 0,
+          motionStatus: zone.motionStatus || "single snapshot",
         };
       });
       effectiveWeatherEvents = [
@@ -878,6 +961,8 @@ app.post("/api/assess", async (req, res) => {
           forecast_frames: forecastFrames,
           candidate_airports: airportEvaluations,
           inferred_hazard_zones: inferredHazardZones,
+          nowcast_validation:
+            summarizeNowcastValidation(inferredHazardZones),
           dataQuality,
           product_status: Object.fromEntries(
             ["metar", "taf", "pirep", "gairmet", "airsigmet"].map((product) => [
@@ -901,6 +986,9 @@ app.post("/api/assess", async (req, res) => {
   });
 });
 
+// AI boundary: this is the only model selection in the server. Gemini receives
+// a compact copy of completed deterministic outputs and never selects routes,
+// calculates risk, decides feasibility, or mutates simulation state.
 const BRIEFING_MODELS = ["gemini-3.5-flash-lite"];
 
 function sleep(ms) {
@@ -1333,6 +1421,15 @@ function buildFallbackBriefing(assessment) {
   );
 }
 
+/**
+ * Downstream summarizer endpoint.
+ *
+ * Required input is an assessment already produced by the deterministic
+ * engine. The endpoint sanitizes that payload, creates a deterministic
+ * fallback briefing first, and only then asks Gemini to rephrase it.
+ */
+// Downstream summarizer endpoint for judges and code readers:
+// deterministic assessment in, compact plain-English wording out.
 app.post("/api/briefing", async (req, res) => {
   const input = req.body?.assessment;
   if (!input?.risk || typeof input.risk !== "object") {

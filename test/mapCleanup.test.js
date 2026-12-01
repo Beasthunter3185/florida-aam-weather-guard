@@ -60,6 +60,7 @@ function setup() {
     pinSummaryToggleBtn: {
       ...element(),
       getAttribute() { return "true"; },
+      setAttribute() {},
     },
     weatherPointReadout: element(),
     playSimBtn: element(),

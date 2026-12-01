@@ -7,6 +7,7 @@ import {
 } from "../holdingAndManeuvers.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { AIRCRAFT_PRESETS } from "../riskEngine.js";
+import { FRAT_VALIDATION_CASES } from "../data/fratValidationCases.js";
 
 test("missing live weather auto-fill produces a HOLD FRAT card", () => {
   const frat = buildPreflightFRAT({
@@ -57,6 +58,34 @@ test("fresh observations and viable alternate can produce a safe FRAT", () => {
     ],
     liveMode: true,
     now,
+  });
+
+  test("FRAT validation fixtures cover hold and safe planning bands", () => {
+    assert.equal(FRAT_VALIDATION_CASES.length, 3);
+    assert.ok(FRAT_VALIDATION_CASES.every(
+      (item) => ["SAFE", "CAUTION", "HOLD"].includes(item.expected_environment_band)
+    ));
+    const stale = buildPreflightFRAT({
+      aircraft: AIRCRAFT_PRESETS.evtol_joby,
+      origin: FLORIDA_AIRPORTS.KLAL,
+      destination: FLORIDA_AIRPORTS.KMCO,
+      liveMode: true,
+      now: Date.now(),
+      metarsByStation: {
+        KLAL: {
+          observedAt: new Date(Date.now() - 120 * 60000).toISOString(),
+          lat: FLORIDA_AIRPORTS.KLAL.lat,
+          lon: FLORIDA_AIRPORTS.KLAL.lon,
+        },
+        KMCO: {
+          observedAt: new Date(Date.now() - 120 * 60000).toISOString(),
+          lat: FLORIDA_AIRPORTS.KMCO.lat,
+          lon: FLORIDA_AIRPORTS.KMCO.lon,
+        },
+      },
+    });
+    assert.equal(stale.PAVE.Environment.status, "HOLD");
+    assert.equal(stale.safe_to_continue, false);
   });
 
   assert.equal(frat.status, "SAFE");

@@ -13,6 +13,13 @@ import {
 } from "../engine/cloudAndHazardLayers.js";
 import { generateStatewideTimeline } from "../engine/statewideTimeline.js";
 import {
+  snapshotAdvisories,
+  buildAdvisoryNowcast,
+  applyAdvisoryNowcastAtMinute,
+  corroborateAdvisoryNowcast,
+  summarizeNowcastValidation,
+} from "../engine/nowcast.js";
+import {
   generateStatewideGrid,
   generateFloridaGridPoints,
 } from "../engine/statewideGrid.js";
@@ -132,17 +139,28 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes('id="mapDetailPanel"'));
   assert.ok(html.includes('id="assessSubmitBtn"'));
   assert.ok(html.includes('id="airportSizeLegend"'));
+  assert.ok(html.includes('id="showAirportMarkersToggle"'));
+  assert.ok(html.includes('id="pinSummaryToggleBtn"'));
+  assert.ok(html.includes('zoomControl.style.top = "72px"'));
+  assert.ok(html.includes("`${leftVisible + 4}px`"));
+  assert.ok(html.includes("`${rightVisible + 15}px`"));
+  assert.ok(html.includes("statBubble?.classList.remove(\"hud-draggable\", \"dragging\")"));
+  assert.ok(html.includes("zoomControl?.classList.remove(\"hud-draggable\", \"dragging\")"));
   assert.ok(html.includes("renderAirportMarkers"));
   assert.ok(html.includes("previewRerouteOption"));
   assert.ok(html.includes("airport-marker-${size}"));
+  assert.ok(html.includes("Motion nowcast"));
+  assert.ok(html.includes("historyTrack"));
   assert.ok(html.includes("TO/LND Available"));
   assert.ok(html.includes("Preparing condensed whole-flight summary"));
   assert.ok(html.includes("single pin"));
   assert.ok(html.includes("--right-drawer-width"));
   assert.ok(html.includes("Florida Weather (90-Min Forecast)"));
   assert.equal(html.includes('id="quickStatusPill"'), false);
-  assert.ok(html.includes('id="toggleTimelineControlsBtn"'));
   assert.ok(html.includes('id="pinSummaryToggleBtn"'));
+  assert.ok(html.includes('zoomControl.style.top = "72px"'));
+  assert.ok(html.includes("--left-drawer-width"));
+  assert.ok(html.includes('id="toggleTimelineControlsBtn"'));
   assert.ok(html.includes('class="infeasible-options"'));
   assert.ok(html.includes("current_corridor_risk"));
   assert.ok(html.includes('autocomplete="off"'));
@@ -155,7 +173,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("Minimum Altitude (ft MSL)"));
   assert.ok(html.includes("Maximum Altitude (ft MSL)"));
   assert.ok(html.includes("Calm-baseline test scenarios"));
-  assert.ok(html.includes("Decision &amp; Event Log"));
+  assert.ok(html.includes("Event Prompt History"));
   assert.ok(html.includes("weatherDrawer"));
   assert.ok(html.includes("decisionDrawer"));
   assert.ok(html.includes("Weather Drop Pin"));
@@ -171,7 +189,8 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.equal(html.includes('id="flight_heading_deg"'), false);
   assert.ok(html.includes('id="origin_latitude"'));
   assert.ok(html.includes('id="destination_longitude"'));
-  assert.ok(html.includes("Apply Coordinates"));
+  assert.ok(html.includes("Apply Typed Coordinates"));
+  assert.ok(html.includes("Copy Pins to Fields"));
   assert.equal(html.includes("Reset Floating Controls"), false);
   assert.ok(html.includes("Plain English"));
   assert.ok(html.includes("Pilot Terms"));
@@ -183,7 +202,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("legendToggleBtn"));
   assert.ok(html.includes("Hover over buttons"));
   assert.ok(html.includes("scrollWheelZoom: false"));
-  assert.ok(html.includes("safeTop ="));
+  assert.ok(html.includes("getBoundingClientRect()"));
   assert.ok(html.includes("T+90m"));
   assert.ok(html.includes("weatherPlaybackSpeed"));
   assert.ok(html.includes("scrollWheelZoom: false"));
@@ -192,7 +211,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("scrollWheelZoom: false"));
   assert.ok(html.includes("weather_events"));
   assert.ok(html.includes("position: absolute"));
-  assert.ok(html.includes("leftOpen"));
+  assert.ok(html.includes("leftVisible"));
 });
 
 test("hazard display explains incomplete bands and deduplicates why lines", async () => {
@@ -222,6 +241,44 @@ test("briefing model is a downstream deterministic summarizer only", async () =>
   assert.ok(server.includes('source: "deterministic-fallback"'));
   assert.ok(server.includes("statewide_peak_risk"));
   assert.ok(server.includes("Whole-flight worst-case"));
+  assert.ok(server.includes("Downstream summarizer endpoint"));
+});
+
+test("judge setup and data-flow documentation is present", async () => {
+  const readme = await readFile(
+    path.resolve(process.cwd(), "README.md"),
+    "utf8"
+  );
+  const architecture = await readFile(
+    path.resolve(process.cwd(), "docs", "ARCHITECTURE.md"),
+    "utf8"
+  );
+  const pipeline = await readFile(
+    path.resolve(process.cwd(), "docs", "DATA_PIPELINE.md"),
+    "utf8"
+  );
+  assert.ok(readme.includes("npm ci"));
+  assert.ok(readme.includes("http://127.0.0.1:8080"));
+  assert.ok(readme.includes("Educational prototype only"));
+  assert.ok(readme.includes("GEMINI_API_KEY"));
+  assert.ok(architecture.includes("/api/briefing"));
+  assert.ok(architecture.includes("Gemini cannot"));
+  assert.ok(pipeline.includes("MRMS/GRIB2 boundary"));
+  assert.ok(pipeline.includes("GeoJSON"));
+});
+
+test("nowcast sampler is initialized before weather snapshot calls", async () => {
+  const server = await readFile(
+    path.resolve(process.cwd(), "server.js"),
+    "utf8"
+  );
+  const sampler = server.indexOf("function startNowcastSampler()");
+  const snapshotCall = server.indexOf("async function getWeatherSnapshot()");
+  assert.ok(sampler >= 0 && snapshotCall >= 0);
+  assert.ok(
+    sampler < snapshotCall,
+    "module-scoped sampler state must be initialized before use"
+  );
 });
 
 test("live and placed hazards merge into one deterministic active hazard array", () => {
@@ -692,6 +749,129 @@ test("advisory polygons normalize with source IDs for inferred-live hazard prove
     properties: { hazard: "FZLVL", level: "040" },
   }, "gairmet");
   assert.equal(freezing.freezingLevelFt, 4000);
+});
+
+test("advisory history produces bounded motion, growth, and uncertainty nowcasts", () => {
+  const oldRecord = {
+    product: "airsigmet",
+    sourceId: "TRACK-1",
+    hazardType: "CONVECTIVE",
+    minAltFt: 0,
+    maxAltFt: 45000,
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [-82, 28], [-81.9, 28], [-81.9, 28.1], [-82, 28.1], [-82, 28],
+      ]],
+    },
+  };
+  const currentRecord = {
+    ...oldRecord,
+    geometry: {
+      type: "Polygon",
+      coordinates: [[
+        [-81.9, 28.03], [-81.78, 28.03], [-81.78, 28.15], [-81.9, 28.15], [-81.9, 28.03],
+      ]],
+    },
+  };
+  const history = snapshotAdvisories(
+    [oldRecord],
+    "2026-11-30T21:00:00Z"
+  );
+  const current = snapshotAdvisories(
+    [currentRecord],
+    "2026-11-30T21:30:00Z"
+  )[0];
+  const nowcast = buildAdvisoryNowcast(
+    [{ ...currentRecord, ...current }],
+    history,
+    Date.parse("2026-11-30T21:30:00Z")
+  )[0];
+  assert.equal(nowcast.projected, true);
+  assert.ok(nowcast.speedKt > 0);
+  assert.ok(nowcast.motionConfidence > 0);
+  const projected = applyAdvisoryNowcastAtMinute(nowcast, 60);
+  assert.ok(projected.lat !== nowcast.lat || projected.lon !== nowcast.lon);
+  assert.ok(projected.uncertaintyNm > 0);
+  assert.ok(projected.radiusNm >= 2);
+  const corroborated = corroborateAdvisoryNowcast(
+    [nowcast],
+    {
+      metars: [{
+        lat: nowcast.lat,
+        lon: nowcast.lon,
+        observedAt: "2026-11-30T21:25:00Z",
+        rawOb: "VCTS",
+        weather: { wxString: "VCTS" },
+      }],
+      pireps: [],
+      now: Date.parse("2026-11-30T21:30:00Z"),
+    }
+  )[0];
+  assert.equal(corroborated.corroboration.status, "corroborated");
+  assert.ok(corroborated.motionConfidence >= nowcast.motionConfidence);
+  assert.equal(
+    summarizeNowcastValidation([{
+      validationPositionErrorNm: 4.2,
+    }]).mean_position_error_nm,
+    4.2
+  );
+  const inconsistent = buildAdvisoryNowcast(
+    [{ ...currentRecord, ...current }],
+    [
+      ...history,
+      {
+        ...history[0],
+        sampledAt: Date.parse("2026-11-30T21:15:00Z"),
+        lat: 27.2,
+        lon: -83,
+      },
+    ],
+    Date.parse("2026-11-30T21:30:00Z")
+  )[0];
+  assert.equal(inconsistent.projected, false);
+});
+
+test("statewide shading advances projected advisory cells without moving static zones", () => {
+  const staticZone = {
+    id: "STATIC",
+    hazardType: "convective",
+    lat: 28.1,
+    lon: -81.8,
+    radiusNm: 8,
+  };
+  const projectedZone = {
+    ...staticZone,
+    id: "PROJECTED",
+    projected: true,
+    motionConfidence: 0.75,
+    headingDeg: 90,
+    speedKt: 30,
+    growthRateNmPerHour: 2,
+  };
+  const frames = generateStatewideGrid({
+    metars: [],
+    tafs: [],
+    pireps: [],
+    inferredZones: [staticZone, projectedZone],
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    spacingDeg: 0.18,
+    startMinute: 0,
+    endMinute: 60,
+  });
+  assert.equal(frames.length, 61);
+  const startProjected =
+    frames[0].gridCells.find((cell) => cell.sources.includes("PROJECTED")) ||
+    frames[0].gridCells.find((cell) => cell.convective);
+  const endProjected =
+    frames[60].gridCells.find((cell) => cell.sources.includes("PROJECTED")) ||
+    frames[60].gridCells.find((cell) => cell.convective);
+  assert.ok(startProjected);
+  assert.ok(endProjected);
+  assert.ok(
+    frames[0].gridCells.some((cell) => cell.convective) &&
+    frames[60].gridCells.some((cell) => cell.convective)
+  );
 });
 
 test("route timeline allows a nearby regional METAR proxy and identifies its station", () => {

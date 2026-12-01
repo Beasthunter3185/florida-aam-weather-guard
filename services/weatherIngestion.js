@@ -5,6 +5,7 @@ import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import { parseMetarObservation } from "../riskEngine.js";
 import { normalizeHazardFeature } from "../engine/cloudAndHazardLayers.js";
 import { assessDataFreshness } from "./dataFreshness.js";
+import { snapshotAdvisories } from "../engine/nowcast.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT_DIR = process.env.AVIATIONWEATHER_CACHE_DIR
@@ -29,9 +30,11 @@ const PRODUCT_TTLS_MS = {
   gairmet: 15 * 60 * 1000,
   airsigmet: 15 * 60 * 1000,
 };
+const RADAR_CELL_FEED_URL = process.env.MRMS_CELL_FEED_URL || "";
 
 const memoryCache = new Map();
 const inFlightProducts = new Map();
+const advisoryHistory = [];
 let nextRequestAt = 0;
 let requestQueue = Promise.resolve();
 
@@ -90,6 +93,33 @@ async function saveSnapshot(product, snapshot) {
     JSON.stringify(snapshot),
     "utf8"
   );
+}
+
+async function persistAdvisoryHistory() {
+  await mkdir(SNAPSHOT_DIR, { recursive: true });
+  await writeFile(
+    path.join(SNAPSHOT_DIR, "advisory-history.json"),
+    JSON.stringify(advisoryHistory),
+    "utf8"
+  );
+}
+
+async function restoreAdvisoryHistory() {
+  if (advisoryHistory.length > 0) return;
+  try {
+    const raw = await readFile(
+      path.join(SNAPSHOT_DIR, "advisory-history.json"),
+      "utf8"
+    );
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) return;
+    const cutoff = Date.now() - 90 * 60000;
+    advisoryHistory.push(
+      ...saved.filter((sample) => Number(sample?.sampledAt) >= cutoff)
+    );
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
 }
 
 function requestJson(url) {
@@ -178,6 +208,77 @@ function normalizePirep(row) {
           : "pilot_report",
     rawText: properties.rawOb || properties.rawText || null,
   };
+}
+
+function normalizeRadarCellFeature(feature) {
+  const properties = feature?.properties || feature || {};
+  if (!feature?.geometry?.coordinates) return null;
+  const timestamp =
+    properties.observedAt ||
+    properties.observation_time ||
+    properties.validTime ||
+    new Date().toISOString();
+  return {
+    sourceId:
+      String(
+        properties.cellId ||
+        properties.id ||
+        feature.id ||
+        "RADAR-CELL"
+      ),
+    product: "mrms-radar",
+    hazardType: properties.hazardType || "convective",
+    geometry: feature.geometry,
+    issuedAt: timestamp,
+    validFrom: timestamp,
+    validTo:
+      properties.validTo ||
+      new Date(Date.parse(timestamp) + 30 * 60000).toISOString(),
+    minAltFt: finiteOrNull(properties.minAltFt) ?? 0,
+    maxAltFt: finiteOrNull(properties.maxAltFt) ?? 45000,
+    reflectivityDbz: finiteOrNull(properties.reflectivityDbz),
+    rawText:
+      properties.description ||
+      "MRMS-derived reflectivity cell",
+    altitudeUnits: "ft",
+  };
+}
+
+async function fetchRadarCells() {
+  if (!RADAR_CELL_FEED_URL) {
+    return {
+      data: [],
+      source: "not-configured",
+      fetchedAt: null,
+    };
+  }
+  try {
+    const payload = await requestJson(RADAR_CELL_FEED_URL);
+    const rows = asRows(payload);
+    const data = rows.map(normalizeRadarCellFeature).filter(Boolean);
+    const snapshot = {
+      data,
+      source: "mrms-decoded-geojson",
+      fetchedAt: new Date().toISOString(),
+    };
+    advisoryHistory.push(
+      ...snapshotAdvisories(snapshot.data, snapshot.fetchedAt)
+    );
+    const cutoff = Date.now() - 90 * 60000;
+    while (
+      advisoryHistory.length > 0 &&
+      advisoryHistory[0].sampledAt < cutoff
+    ) advisoryHistory.shift();
+    await persistAdvisoryHistory();
+    return snapshot;
+  } catch (error) {
+    return {
+      data: [],
+      source: "unavailable",
+      fetchedAt: null,
+      error: error.message,
+    };
+  }
 }
 
 function finiteOrNull(value) {
@@ -329,6 +430,18 @@ async function fetchProductOnce(product, urlFactory, normalizer = (row) => row) 
       fetchedAt,
     };
     memoryCache.set(product, snapshot);
+    if (["gairmet", "airsigmet"].includes(product)) {
+      await restoreAdvisoryHistory();
+      advisoryHistory.push(
+        ...snapshotAdvisories(snapshot.data, snapshot.fetchedAt)
+      );
+      const cutoff = Date.now() - 90 * 60000;
+      while (
+        advisoryHistory.length > 0 &&
+        advisoryHistory[0].sampledAt < cutoff
+      ) advisoryHistory.shift();
+      await persistAdvisoryHistory();
+    }
     try {
       await saveSnapshot(product, snapshot);
     } catch (error) {
@@ -392,6 +505,7 @@ function floridaBoundsUrl(product, hours) {
 }
 
 export async function fetchWeatherSnapshot({ stations = uniqueStationIds() } = {}) {
+  await restoreAdvisoryHistory();
   const ids = [...new Set(stations.map((station) => String(station).toUpperCase()))];
   const batches = [];
   for (let i = 0; i < ids.length; i += 20) batches.push(ids.slice(i, i + 20));
@@ -408,6 +522,7 @@ export async function fetchWeatherSnapshot({ stations = uniqueStationIds() } = {
       normalizeHazardFeature(row, "airsigmet")
     ),
   ]);
+  const radar = await fetchRadarCells();
   return {
     fetchedAt: new Date().toISOString(),
     metar,
@@ -415,6 +530,8 @@ export async function fetchWeatherSnapshot({ stations = uniqueStationIds() } = {
     pirep,
     gairmet,
     airsigmet,
+    radar,
+    advisoryHistory: advisoryHistory.map((sample) => ({ ...sample })),
   };
 }
 
