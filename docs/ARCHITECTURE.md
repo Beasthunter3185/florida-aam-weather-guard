@@ -36,7 +36,7 @@ server.js /api/briefing
   - Gemini rephrases only; deterministic fallback always exists
 ```
 
-## Where judges should look
+## Key implementation areas
 
 - **Deterministic risk:** `engine/riskEngine.js`
 - **Altitude and prompt behavior:** `engine/weatherState.js`
@@ -122,7 +122,7 @@ The tests are Node's built-in test suite:
 npm test
 ```
 
-For memory-constrained judging environments:
+For memory-constrained environments:
 
 ```sh
 npm run test:ci
@@ -130,3 +130,11 @@ npm run test:ci
 
 The most expensive tests intentionally verify the complete 91-frame statewide
 grid.
+
+## Repository and secret handling
+
+Secret-bearing `.env` variants are excluded from Git with `.gitignore` patterns.
+`.env.example` is the only intentionally committed environment file and contains
+empty placeholders or safe defaults. The server reads `GEMINI_API_KEY` from
+process environment variables only; it does not bundle or return the key, and
+the browser calls `/api/briefing` rather than a Gemini endpoint directly.

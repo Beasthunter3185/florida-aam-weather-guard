@@ -53,7 +53,8 @@ fallback briefing.
 
 For a first run, select a **Calm Baseline** canned scenario. This avoids
 external-feed latency and proves the complete interface works offline apart
-from map tiles.
+from map tiles. The default port is `8080`; set `PORT` if it conflicts with
+another local service.
 
 ## Tests
 
@@ -101,6 +102,19 @@ npm start
 
 or use a process manager that supports environment files.
 
+In PowerShell, set process-local variables instead:
+
+```powershell
+$env:GEMINI_API_KEY="your_key_here"
+$env:HOST="0.0.0.0"
+$env:PORT="8080"
+npm start
+```
+
+On Windows Command Prompt, use `set GEMINI_API_KEY=your_key_here` before
+running `npm start`. Environment values take precedence over the values shown
+in `.env.example`.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
@@ -109,6 +123,7 @@ or use a process manager that supports environment files.
 | `PORT` | `8080` | HTTP port |
 | `GEMINI_API_KEY` | empty | Optional downstream briefing model |
 | `AVIATIONWEATHER_CACHE_DIR` | `data/cache` | Persistent weather and nowcast snapshots |
+| `AVIATIONWEATHER_USER_AGENT` | project identifier | Descriptive ingestion User-Agent |
 | `NOWCAST_SAMPLE_INTERVAL_MS` | `600000` | Background sampling interval; minimum 300000 |
 | `MRMS_CELL_FEED_URL` | empty | Optional decoded radar-cell GeoJSON endpoint |
 | `AVIATIONWEATHER_USER_AGENT` | project identifier | Descriptive ingestion User-Agent |
@@ -144,7 +159,7 @@ but are never chained into a storm-motion track.
 For MRMS/GRIB2 setup and the expected decoded GeoJSON schema, see
 [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md).
 
-## Judge walkthrough
+## Guided demo walkthrough
 
 1. Open a canned **Moderate** scenario.
 2. Select aircraft and cruise altitude.

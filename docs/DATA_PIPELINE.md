@@ -23,7 +23,8 @@
 6. persists advisory history in `advisory-history.json`.
 
 Production operators should mount persistent storage and set
-`AVIATIONWEATHER_CACHE_DIR`.
+`AVIATIONWEATHER_CACHE_DIR`. Set `AVIATIONWEATHER_USER_AGENT` to a descriptive
+project or operator identifier for weather-service requests.
 
 ## Advisory nowcast
 
@@ -94,5 +95,5 @@ Each nowcast response can expose:
 - projected track count;
 - corroborated track count.
 
-These metrics support honesty during judging: a low-confidence or
+These metrics support transparent evaluation: a low-confidence or
 single-snapshot track is not presented as a confident storm forecast.

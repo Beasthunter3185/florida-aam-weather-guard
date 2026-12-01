@@ -1428,7 +1428,7 @@ function buildFallbackBriefing(assessment) {
  * engine. The endpoint sanitizes that payload, creates a deterministic
  * fallback briefing first, and only then asks Gemini to rephrase it.
  */
-// Downstream summarizer endpoint for judges and code readers:
+// Downstream summarizer endpoint for reviewers and code readers:
 // deterministic assessment in, compact plain-English wording out.
 app.post("/api/briefing", async (req, res) => {
   const input = req.body?.assessment;

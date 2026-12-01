@@ -257,9 +257,17 @@ test("briefing model is a downstream deterministic summarizer only", async () =>
   assert.ok(server.includes("Downstream summarizer endpoint"));
 });
 
-test("judge setup and data-flow documentation is present", async () => {
+test("setup and data-flow documentation is present", async () => {
   const readme = await readFile(
     path.resolve(process.cwd(), "README.md"),
+    "utf8"
+  );
+  const gitignore = await readFile(
+    path.resolve(process.cwd(), ".gitignore"),
+    "utf8"
+  );
+  const envExample = await readFile(
+    path.resolve(process.cwd(), ".env.example"),
     "utf8"
   );
   const architecture = await readFile(
@@ -278,6 +286,11 @@ test("judge setup and data-flow documentation is present", async () => {
   assert.ok(architecture.includes("Gemini cannot"));
   assert.ok(pipeline.includes("MRMS/GRIB2 boundary"));
   assert.ok(pipeline.includes("GeoJSON"));
+  assert.ok(gitignore.includes(".env"));
+  assert.ok(gitignore.includes(".env.*"));
+  assert.ok(gitignore.includes("!.env.example"));
+  assert.ok(envExample.includes("GEMINI_API_KEY="));
+  assert.ok(envExample.includes("AVIATIONWEATHER_USER_AGENT="));
 });
 
 test("nowcast sampler is initialized before weather snapshot calls", async () => {
