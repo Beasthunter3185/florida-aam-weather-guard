@@ -57,6 +57,10 @@ function setup() {
     weatherModeBtn: element(),
     flightModeBtn: element(),
     weatherProbeReadout: element(),
+    pinSummaryToggleBtn: {
+      ...element(),
+      getAttribute() { return "true"; },
+    },
     weatherPointReadout: element(),
     playSimBtn: element(),
     resetFlightBtn: { addEventListener(type, fn) { handlers.reset = fn; } },

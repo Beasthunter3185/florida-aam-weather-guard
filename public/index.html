@@ -376,6 +376,33 @@
     .weather-probe-readout.dragging {
       cursor: grabbing;
     }
+    .pin-summary-toggle {
+      position: absolute;
+      z-index: 710;
+      margin: 0;
+      padding: 0.28rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+    }
+    .timeline-collapsed {
+      display: none;
+    }
+    .infeasible-options {
+      margin-top: 0.45rem;
+      border-top: 1px dashed #cbd5e1;
+      padding-top: 0.35rem;
+    }
+    .infeasible-options summary {
+      cursor: pointer;
+      color: #475569;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .override-option {
+      border-color: #dc2626;
+      background: #fff7f7;
+      order: -1;
+    }
     .map-detail-panel {
       position: absolute;
       top: 5.5rem;
@@ -773,6 +800,28 @@
     }
     .airport-status.available { background: #dcfce7; color: #166534; }
     .airport-status.restricted { background: #fef3c7; color: #92400e; }
+    .airport-size-legend {
+      position: absolute;
+      z-index: 710;
+      left: 15px;
+      bottom: 76px;
+      padding: 0.4rem 0.55rem;
+      border-radius: 8px;
+      background: rgba(248, 250, 252, 0.94);
+      color: #334155;
+      font-size: 0.72rem;
+      box-shadow: 0 4px 14px rgba(15, 41, 74, 0.14);
+    }
+    .airport-size-dot {
+      display: inline-block;
+      margin: 0 0.2rem 0 0.45rem;
+      border-radius: 50%;
+      background: #2563eb;
+      vertical-align: middle;
+    }
+    .airport-size-dot.large { width: 13px; height: 13px; }
+    .airport-size-dot.medium { width: 10px; height: 10px; }
+    .airport-size-dot.small { width: 7px; height: 7px; }
     .option-copy strong {
       overflow-wrap: anywhere;
     }
@@ -901,13 +950,6 @@
       <span class="consumer-badge">Calm-baseline test scenarios:</span>
     </div>
   </div>
-  <div id="quickStatusPill" class="quick-status-pill">
-    <button type="button" id="quickPlayPauseBtn">Play</button>
-    <span id="quickMinute">T+0m</span>
-    <span id="quickCurrentRisk">Current: —</span>
-    <span id="quickPeakRisk">Peak Ahead: —</span>
-  </div>
-
   <div class="disclaimer-bar" id="telemetryBanner">
     <strong>Educational simulation only:</strong> Weather falloff and aircraft performance/reserve values are simplified illustrative models, not aircraft operating data or flight guidance. Do not use for real-world dispatch or flight decisions.
   </div>
@@ -915,7 +957,7 @@
     Tip: Hover over buttons, layers, or flight terms to see how they work.
   </div>
   <div class="workspace-switcher" aria-label="Workspace mode">
-    <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (60-Min Forecast)</button>
+    <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (90-Min Forecast)</button>
     <button type="button" id="flightModeBtn">Flight &amp; FRAT Decision Aid</button>
     <label style="margin:0; min-width:260px;">
       Aircraft &amp; Rating Profile
@@ -1247,6 +1289,11 @@
           <button type="button" id="clearCanvasBtn" title="Clear flight trails and maneuver overlays, and restart playback without changing your setup.">Clear Canvas</button>
           <button type="button" id="resetFloatingControlsBtn">Reset Controls</button>
         </div>
+        <div class="airport-size-legend" id="airportSizeLegend">
+          Airports <span class="airport-size-dot large"></span>Large
+          <span class="airport-size-dot medium"></span>Regional
+          <span class="airport-size-dot small"></span>Small
+        </div>
       </div>
     </div>
     <div class="map-timeline-layout">
@@ -1261,6 +1308,7 @@
     <div id="weatherProbeReadout" class="weather-probe-readout">
       Weather Probe · Central Florida · Waiting for conditions
     </div>
+    <button type="button" id="pinSummaryToggleBtn" class="pin-summary-toggle" aria-expanded="true" aria-controls="weatherProbeReadout">Minimize Pin Summary</button>
 
     <div class="panel" id="timelineDrawerContent">
       <div class="panel-header">
@@ -1276,8 +1324,10 @@
           </label>
           <button type="button" id="replayFlightBtn" disabled>Replay From T+0 (Keep Setup)</button>
           <button type="button" id="resetFlightBtn" disabled>Full Reset</button>
+          <button type="button" id="toggleTimelineControlsBtn" aria-expanded="true" aria-controls="timelineControlsBody">Collapse</button>
         </div>
       </div>
+      <div id="timelineControlsBody">
       <div class="hint">
         Playback paces by risk (~0.25s/step at 0 risk; slower at high risk) and pauses when risk reaches your threshold so you can choose a maneuver that alters the aircraft's path.
       </div>
@@ -1320,6 +1370,7 @@
       </div>
       <div id="weatherPointReadout" class="step-summary">
         Weather Point: <strong>28.15, -81.65</strong> · Waiting for weather data
+      </div>
       </div>
     </div>
     </div>
@@ -1526,6 +1577,13 @@
             select.insertBefore(option, customOption || null);
           }
           option.textContent = label;
+          option.title = `${airport.name} · ${airport.facility_size} airport`;
+          option.addEventListener("mouseenter", () =>
+            highlightAirport(airport.icao)
+          );
+          option.addEventListener("mouseleave", () =>
+            highlightAirport(null)
+          );
         }
         const stationOption = Array.from(stationSelect.options).find(
           (candidate) => candidate.value === airport.metar_station_id
@@ -1542,6 +1600,7 @@
       sortSelectOptions(alternateSelect, [""]);
       sortSelectOptions(stationSelect);
       [originSelect, destSelect, alternateSelect, stationSelect].forEach(enableSelectTypeahead);
+      renderAirportMarkers();
     }
 
     loadFloridaAirportCatalog().catch((error) => {
@@ -1604,20 +1663,16 @@
     const flightTelemetryStrip = document.getElementById("flightTelemetryStrip");
     const weatherProbeReadout = document.getElementById("weatherProbeReadout");
     const weatherPointReadout = document.getElementById("weatherPointReadout");
+    const pinSummaryToggleBtn =
+      document.getElementById("pinSummaryToggleBtn");
+    const toggleTimelineControlsBtn =
+      document.getElementById("toggleTimelineControlsBtn");
+    const timelineControlsBody =
+      document.getElementById("timelineControlsBody");
     const legendToggleBtn =
       document.getElementById("legendToggleBtn");
     const weatherLegendPanel =
       document.getElementById("weatherLegendPanel");
-    const quickStatusPill =
-      document.getElementById("quickStatusPill");
-    const quickPlayPauseBtn =
-      document.getElementById("quickPlayPauseBtn");
-    const quickMinute =
-      document.getElementById("quickMinute");
-    const quickCurrentRisk =
-      document.getElementById("quickCurrentRisk");
-    const quickPeakRisk =
-      document.getElementById("quickPeakRisk");
     const output = document.getElementById("output");
     const fratCard = document.getElementById("fratCard");
     const maneuverCard = document.getElementById("maneuverCard");
@@ -1626,6 +1681,38 @@
     const briefingOutput = document.getElementById("briefingOutput");
     const statewideCloudReadout = document.getElementById("statewideCloudReadout");
     const weatherModeBtn = document.getElementById("weatherModeBtn");
+    let pinSummaryCollapsed = false;
+    function applyPinSummaryState() {
+      weatherProbeReadout.classList.toggle(
+        "hidden",
+        currentWorkspaceMode !== "weather" || pinSummaryCollapsed
+      );
+      pinSummaryToggleBtn.textContent =
+        pinSummaryCollapsed ? "Show Pin Summary" : "Minimize Pin Summary";
+      pinSummaryToggleBtn.setAttribute(
+        "aria-expanded",
+        pinSummaryCollapsed ? "false" : "true"
+      );
+      window.updateMapAnchors?.();
+    }
+    pinSummaryToggleBtn.addEventListener("click", () => {
+      pinSummaryCollapsed = !pinSummaryCollapsed;
+      if (pinSummaryToggleBtn.getAttribute("aria-expanded") === "true") {
+        weatherProbeReadout.classList.remove("hidden");
+      } else {
+        weatherProbeReadout.classList.add("hidden");
+      }
+    });
+    toggleTimelineControlsBtn.addEventListener("click", () => {
+      const collapsed =
+        timelineControlsBody.classList.toggle("timeline-collapsed");
+      toggleTimelineControlsBtn.textContent =
+        collapsed ? "Expand" : "Collapse";
+      toggleTimelineControlsBtn.setAttribute(
+        "aria-expanded",
+        collapsed ? "false" : "true"
+      );
+    });
     const flightModeBtn = document.getElementById("flightModeBtn");
     const aircraftRatingProfile = document.getElementById("aircraftRatingProfile");
     const cruiseAltitudeProfile = document.getElementById("cruiseAltitudeProfile");
@@ -2311,7 +2398,10 @@
             weatherProbeMarker.addTo(map);
           }
         }
-        weatherProbeReadout.classList.remove("hidden");
+        weatherProbeReadout.classList.toggle(
+          "hidden",
+          pinSummaryToggleBtn.getAttribute("aria-expanded") !== "true"
+        );
         weatherPointReadout.classList.remove("hidden");
         if (typeof aircraftMarker !== "undefined") {
           if (map.hasLayer(aircraftMarker)) map.removeLayer(aircraftMarker);
@@ -2506,32 +2596,10 @@
       currentRisk = null,
       peakRisk = null,
     } = {}) {
-      if (quickMinute) {
-        quickMinute.textContent =
-          `T+${minute}m`;
-      }
-      if (quickCurrentRisk) {
-        quickCurrentRisk.textContent =
-          currentRisk === null
-            ? "Current: —"
-            : `Current: ${currentRisk}/100`;
-      }
-      if (quickPeakRisk) {
-        const label = currentWorkspaceMode === "weather" ? "Statewide peak" : "Peak ahead";
-        quickPeakRisk.textContent =
-          peakRisk === null
-            ? `${label}: —`
-            : `${label}: ${peakRisk}/100`;
-      }
-      if (quickPlayPauseBtn) {
-        quickPlayPauseBtn.textContent =
-          isPlaying ? "Pause" : "Play";
-      }
+      timeReadout.textContent = currentWorkspaceMode === "weather"
+        ? `T+${minute}m / 90m`
+        : `T+${minute}m`;
     }
-
-    quickPlayPauseBtn?.addEventListener("click", () => {
-      playSimBtn.click();
-    });
 
     function updateWeatherProbeReadout(minute) {
       if (currentWorkspaceMode !== "weather") return;
@@ -2873,6 +2941,7 @@
     let pendingPrompt = null;
     let playbackMinuteHistory = [];
     let activeManeuverPlan = null;
+    let currentPreviewOptimalId = null;
     let previousFlightEntrySnapshot = null;
     let decisionEventHistory = [];
 
@@ -4310,6 +4379,8 @@
           document.querySelector(".leaflet-control-zoom");
         const statBubble =
           document.getElementById("weatherProbeReadout");
+        const pinToggle =
+          document.getElementById("pinSummaryToggleBtn");
         const layerControls =
           document.getElementById("layerControlsPanel");
         const detailPanel =
@@ -4342,6 +4413,15 @@
             `${rightOpen ? rightWidth + 15 : 15}px`;
           statBubble.style.left =
             "auto";
+        }
+        if (pinToggle) {
+          pinToggle.style.right =
+            `${rightOpen ? rightWidth + 15 : 15}px`;
+          pinToggle.style.top =
+            weatherProbeReadout.classList.contains("hidden")
+              ? "22px"
+              : `${weatherProbeReadout.offsetHeight + 30}px`;
+          pinToggle.style.left = "auto";
         }
         if (layerControls) {
           layerControls.style.left =
@@ -4412,6 +4492,15 @@
         window.updateMapAnchors?.();
         window.nudgeFloatingControls?.();
         invalidate();
+        const startedAt = performance.now();
+        const snapDuringTween = (now) => {
+          window.updateMapAnchors?.();
+          window.nudgeFloatingControls?.();
+          if (now - startedAt < 340) {
+            requestAnimationFrame(snapDuringTween);
+          }
+        };
+        requestAnimationFrame(snapDuringTween);
       };
       leftTab.addEventListener("click", () => {
         const open = !leftDrawer.classList.contains("open");
@@ -4809,6 +4898,8 @@
 
     const stationZoneGroup = L.layerGroup().addTo(map);
     const stationZoneCircles = {};
+    const airportMarkerGroup = L.layerGroup().addTo(map);
+    const airportMarkersByCode = new Map();
 
     Object.entries(STATION_ZONES).forEach(([code, st]) => {
       const circle = L.circle([st.lat, st.lon], {
@@ -4823,30 +4914,115 @@
         .addTo(stationZoneGroup)
         .bindTooltip(`${code} Zone (${st.zoneRadiusNm} NM)`, { direction: "top" });
 
-      L.circleMarker([st.lat, st.lon], {
-        radius: 5,
-        pane: "stationPane",
-        color: "#334155",
-        fillColor: "#f59e0b",
-        fillOpacity: 0.9,
-        weight: 1.5,
-      })
-        .addTo(stationZoneGroup)
-        .bindTooltip(`${code}: ${st.name}`)
-        .on("click", (event) => {
-          if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
-          openMapDetail(
-            `${st.name} (${code})`,
-            `Airport / weather zone\n\n` +
-            `Station: ${code}\n` +
-            `Coordinates: ${Number(st.lat).toFixed(4)}, ${Number(st.lon).toFixed(4)}\n` +
-            `Modeled zone radius: ${st.zoneRadiusNm} NM\n` +
-            `Click outside this panel or use × to close.`
-          );
-        });
-
       stationZoneCircles[code] = circle;
     });
+
+    function airportMarkerStyle(airport, highlighted = false) {
+      const size = airport.facility_size || airport.facility_type ||
+        (airport.role_hints?.length ? "small" : "small");
+      const radius = highlighted ? 10 : size === "large" ? 7 : size === "medium" ? 5.5 : 4;
+      return {
+        radius,
+        pane: "stationPane",
+        color: highlighted ? "#f97316" : "#1e3a5f",
+        fillColor:
+          size === "large" ? "#2563eb" :
+          size === "medium" ? "#60a5fa" :
+          "#f8fafc",
+        fillOpacity: highlighted ? 1 : 0.9,
+        weight: highlighted ? 3 : 1.5,
+        className: `airport-marker airport-marker-${size}`,
+      };
+    }
+
+    function chooseAirport(airport, role) {
+      const point = { ...airport, code: airport.icao };
+      if (role === "origin") {
+        originPoint = point;
+        originSelect.value = airport.icao;
+        if (airport.metar_station_id) stationSelect.value =
+          airport.metar_station_id;
+      } else {
+        destPoint = point;
+        destSelect.value = airport.icao;
+      }
+      syncRouteVisualsAndMetrics();
+      setPickMode(null);
+      map.closePopup();
+    }
+
+    function airportPopupContent(airport) {
+      const content = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${airport.name} (${airport.icao})`;
+      const meta = document.createElement("div");
+      meta.className = "hint";
+      meta.textContent =
+        `${airport.city} · ${airport.facility_size || "small"} airport · ${airport.elevation_ft} ft elevation`;
+      content.append(title, meta);
+      for (const role of ["origin", "destination"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent =
+          role === "origin" ? "Use as Origin" : "Use as Destination";
+        button.addEventListener("click", () => chooseAirport(airport, role));
+        content.appendChild(button);
+      }
+      return content;
+    }
+
+    function renderAirportMarkers() {
+      if (typeof map === "undefined") return;
+      airportMarkerGroup.clearLayers();
+      airportMarkersByCode.clear();
+      Object.values(airportCatalogByCode).forEach((airport) => {
+        const marker = L.circleMarker(
+          [airport.lat, airport.lon],
+          airportMarkerStyle(airport)
+        )
+          .addTo(airportMarkerGroup)
+          .bindTooltip(
+            `${airport.name} (${airport.icao}) · ${airport.facility_size || "small"}`
+          )
+          .bindPopup(airportPopupContent(airport));
+        marker.on("mouseover", () => marker.setStyle(
+          airportMarkerStyle(airport, true)
+        ));
+        marker.on("mouseout", () => marker.setStyle(
+          airportMarkerStyle(
+            airport,
+            originPoint.code === airport.icao ||
+              destPoint.code === airport.icao
+          )
+        ));
+        marker.on("click", (event) => {
+          if (pickMode === "origin" || pickMode === "destination") {
+            if (event.originalEvent) L.DomEvent.stop(event.originalEvent);
+            chooseAirport(airport, pickMode);
+          }
+        });
+        airportMarkersByCode.set(airport.icao, marker);
+      });
+    }
+
+    function highlightAirport(code) {
+      for (const [airportCode, marker] of airportMarkersByCode) {
+        const airport = airportCatalogByCode[airportCode];
+        if (!airport) continue;
+        marker.setStyle(airportMarkerStyle(
+          airport,
+          airportCode === code ||
+            originPoint.code === airportCode ||
+            destPoint.code === airportCode
+        ));
+        if (airportCode === code) {
+          marker.bringToFront();
+          marker.openTooltip();
+        } else {
+          marker.closeTooltip();
+        }
+      }
+    }
 
     const originMarker = L.circleMarker([originPoint.lat, originPoint.lon], {
       radius: 8,
@@ -5057,8 +5233,10 @@
     showAirportsToggle.addEventListener("change", () => {
       if (showAirportsToggle.checked) {
         if (!map.hasLayer(stationZoneGroup)) stationZoneGroup.addTo(map);
+        if (!map.hasLayer(airportMarkerGroup)) airportMarkerGroup.addTo(map);
       } else {
         if (map.hasLayer(stationZoneGroup)) map.removeLayer(stationZoneGroup);
+        if (map.hasLayer(airportMarkerGroup)) map.removeLayer(airportMarkerGroup);
       }
     });
     for (const toggle of [
@@ -5141,9 +5319,6 @@
         playTimerId = null;
       }
       playSimBtn.textContent = "Play";
-      if (quickPlayPauseBtn) {
-        quickPlayPauseBtn.textContent = "Play";
-      }
     }
 
     function stepDelayMsForScore(score) {
@@ -5302,7 +5477,15 @@
       }
       const items = decisionEventHistory
         .slice()
+        .filter((entry, index, history) =>
+          index === history.findIndex((candidate) =>
+            candidate.signature === entry.signature &&
+            candidate.reason === entry.reason &&
+            Math.abs(candidate.minute - entry.minute) <= 5
+          )
+        )
         .sort((a, b) => b.minute - a.minute)
+        .slice(0, 12)
         .map((entry) =>
           `<button type="button" data-jump-minute="${entry.minute}" style="margin:0.15rem 0.25rem 0.15rem 0;">T+${entry.minute}m · ${entry.label}</button>`
         )
@@ -5334,7 +5517,6 @@
         if (uninterruptedReplayCheck.checked) {
           isPlaying = true;
           playSimBtn.textContent = "Pause";
-          if (quickPlayPauseBtn) quickPlayPauseBtn.textContent = "Pause";
           scheduleNextPlayStep();
         }
         return;
@@ -5358,7 +5540,6 @@
       if (uninterruptedReplayCheck.checked) {
         isPlaying = true;
         playSimBtn.textContent = "Pause";
-        if (quickPlayPauseBtn) quickPlayPauseBtn.textContent = "Pause";
         scheduleNextPlayStep();
       }
     });
@@ -5899,6 +6080,7 @@
       const code = originSelect.value;
       if (WAYPOINT_PRESETS[code]) {
         originPoint = { ...WAYPOINT_PRESETS[code], code };
+        highlightAirport(code);
         const airport = airportCatalogByCode[code];
         if (
           airport &&
@@ -5916,6 +6098,7 @@
       const code = destSelect.value;
       if (WAYPOINT_PRESETS[code]) {
         destPoint = { ...WAYPOINT_PRESETS[code], code };
+        highlightAirport(code);
         syncRouteVisualsAndMetrics();
       }
     });
@@ -6645,6 +6828,7 @@
     });
 
     function renderReroutePolylines(options, optimalId, activeOptionId) {
+      currentPreviewOptimalId = optimalId;
       rerouteOverlayGroup.clearLayers();
       if (!Array.isArray(options) || options.length === 0) return;
 
@@ -6680,7 +6864,42 @@
           }%`,
           { sticky: true }
         );
+        line.on("mouseover", () => {
+          line.setStyle({ weight: 5, opacity: 1 });
+        });
+        line.on("mouseout", () => {
+          line.setStyle({
+            weight: isChosen ? 4.5 : isOptimal ? 3 : 2,
+            opacity: isChosen ? 0.95 : 0.65,
+          });
+        });
       });
+    }
+
+    function previewRerouteOption(option) {
+      if (!option) {
+        renderReroutePolylines(
+          lastAssessment?.simulation?.timeline
+            ?.find((entry) => entry.time_minute === currentSimMinute)
+            ?.risk?.pilot_options || [],
+          currentPreviewOptimalId,
+          selectedOptionId
+        );
+        return;
+      }
+      rerouteOverlayGroup.clearLayers();
+      const coords = option.route_waypoints
+        ?.map(clampFloridaPoint)
+        .map((point) => [point.lat, point.lon]);
+      if (!coords || coords.length < 2) return;
+      L.polyline(coords, {
+        color: option.feasible === false ? "#dc2626" : "#f97316",
+        weight: 5,
+        dashArray: option.kind === "risky_direct" ? "4, 6" : undefined,
+        opacity: 0.95,
+      }).addTo(rerouteOverlayGroup).bindTooltip(
+        `${option.title} · Preview`
+      );
     }
 
     function riskSeverityTierForClient(score) {
@@ -6949,19 +7168,38 @@
       if (shouldPrompt) {
         const stateTriggerKey =
           `${triggerKey}:${promptReason}:${entry.time_minute}`;
+        const overrideActive =
+          activeManeuverPlan?.kind === "risky_direct" ||
+          activeManeuverPlan?.kind === "forecast_continue";
         const existingLog =
-          decisionEventHistory.find(
+          decisionEventHistory.findLast?.(
             (record) =>
-              record.minute === entry.time_minute &&
-              record.reason === promptReason
+              record.reason === promptReason &&
+              record.signature === promptDecision.hazardSignature &&
+              (!overrideActive
+                ? record.minute === entry.time_minute
+                : entry.time_minute - record.minute <= 8)
+          ) || [...decisionEventHistory].reverse().find(
+            (record) =>
+              record.reason === promptReason &&
+              record.signature === promptDecision.hazardSignature &&
+              (!overrideActive
+                ? record.minute === entry.time_minute
+                : entry.time_minute - record.minute <= 8)
           );
         if (!existingLog) {
           decisionEventHistory.push({
             minute: entry.time_minute,
             reason: promptReason,
+            signature: promptDecision.hazardSignature,
             label: `Prompt · ${promptReason}`,
             chosen: null,
           });
+          renderDecisionEventLog();
+        } else if (overrideActive) {
+          existingLog.minute = entry.time_minute;
+          existingLog.label =
+            `Override active · repeated ${promptReason}`;
           renderDecisionEventLog();
         }
         if (pendingPrompt?.triggerKey !== stateTriggerKey) {
@@ -6996,8 +7234,7 @@
         lastPromptMinute: promptDecision.lastPromptMinute,
       };
       const optimalId = entry.risk.optimal_decision?.id || null;
-      const buttonsHtml = options
-          .map((opt) => {
+      const renderOptionCard = (opt) => {
             const isOpt = opt.id === optimalId;
             const isSelected = opt.id === committedOptionId;
             const mayOverride =
@@ -7010,7 +7247,7 @@
                 ? `${opt.battery_estimated ? "~" : ""}${opt.resulting_battery_pct}% bat${opt.battery_estimated ? " (est.)" : ""}`
                 : "battery unknown";
             return `
-              <div class="option-card ${isOpt ? "optimal" : ""}">
+              <div class="option-card ${isOpt ? "optimal" : ""} ${mayOverride ? "override-option" : ""}">
                   <div class="option-copy">
                   <strong>${opt.title}</strong>
                   ${isOpt ? '<span class="badge opt">OPTIMAL</span>' : ""}
@@ -7042,8 +7279,28 @@
                 }</button>
               </div>
             `;
-          })
-          .join("");
+          };
+      const overrideOptions = options.filter(
+        (opt) =>
+          opt.kind === "risky_direct" ||
+          (opt.kind === "forecast_continue" && opt.allow_override)
+      );
+      const feasibleOptions = options.filter(
+        (opt) =>
+          !overrideOptions.includes(opt) &&
+          opt.feasible !== false
+      );
+      const infeasibleOptions = options.filter(
+        (opt) =>
+          !overrideOptions.includes(opt) &&
+          opt.feasible === false
+      );
+      const buttonsHtml =
+        overrideOptions.map(renderOptionCard).join("") +
+        feasibleOptions.map(renderOptionCard).join("") +
+        (infeasibleOptions.length
+          ? `<details class="infeasible-options"><summary>${infeasibleOptions.length} infeasible option${infeasibleOptions.length === 1 ? "" : "s"} hidden</summary>${infeasibleOptions.map(renderOptionCard).join("")}</details>`
+          : "");
 
       if (options.length === 0) {
         decisionPromptPanel.classList.add("hidden");
@@ -7074,6 +7331,21 @@
           </div>
           <div style="margin-top:0.5rem;">${buttonsHtml}</div>
         `;
+        decisionPromptPanel
+          .querySelectorAll(".option-card")
+          .forEach((card) => {
+            const button = card.querySelector("[data-commit-opt]");
+            const option = options.find(
+              (candidate) =>
+                candidate.id === button?.getAttribute("data-commit-opt")
+            );
+            card.addEventListener("mouseenter", () =>
+              previewRerouteOption(option)
+            );
+            card.addEventListener("mouseleave", () =>
+              previewRerouteOption(null)
+            );
+          });
 
         if (isPrompt) {
           const metrics = entry.risk?.metrics || {};
@@ -7930,7 +8202,7 @@
           ? data.simulation.timeline.length
           : 0;
         const riskSummary = data.risk
-          ? `Worst-case risk: ${data.risk.score}/100 (${data.risk.status}).`
+          ? `Whole-flight worst-case risk: ${data.risk.score}/100 (${data.risk.status}).`
           : "Risk summary unavailable.";
         output.textContent = [
           data.storm_label || "Assessment complete",
@@ -8117,6 +8389,15 @@
         overall_risk: {
           score: assessment.risk?.score,
           status: assessment.risk?.status,
+          scope: "worst-case whole-flight assessment",
+        },
+        scoped_risk: {
+          current_corridor_risk: risk.score,
+          current_corridor_status: risk.status,
+          statewide_peak_risk:
+            riskScores.length ? Math.max(...riskScores) : null,
+          frat_score: assessment.preflight_frats?.overall_score ?? null,
+          frat_status: assessment.preflight_frats?.status ?? null,
         },
         current_conditions: currentEntry
           ? {

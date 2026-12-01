@@ -41,7 +41,9 @@ test("Florida airport catalog has coordinates and an explicit observation mappin
     assert.ok(Number.isFinite(airport.lon) && airport.lon >= -88 && airport.lon <= -79);
     assert.ok(airport.metar_station_id);
     assert.ok(FLORIDA_AIRPORTS[airport.metar_station_id]);
+    assert.ok(["large", "medium", "small"].includes(airport.facility_size));
   }
+  assert.ok(Object.keys(FLORIDA_AIRPORTS).length >= 50);
   assert.equal(FLORIDA_AIRPORTS.X26.has_metar_sensor, false);
   assert.equal(FLORIDA_AIRPORTS.X26.metar_station_id, "KLAL");
   assert.ok(FLORIDA_AIRPORTS.X26.unmodeled_checks_required.includes("NOTAMs"));
@@ -129,10 +131,20 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes('id="editCellsBtn"'));
   assert.ok(html.includes('id="mapDetailPanel"'));
   assert.ok(html.includes('id="assessSubmitBtn"'));
+  assert.ok(html.includes('id="airportSizeLegend"'));
+  assert.ok(html.includes("renderAirportMarkers"));
+  assert.ok(html.includes("previewRerouteOption"));
+  assert.ok(html.includes("airport-marker-${size}"));
   assert.ok(html.includes("TO/LND Available"));
   assert.ok(html.includes("Preparing condensed whole-flight summary"));
   assert.ok(html.includes("single pin"));
   assert.ok(html.includes("--right-drawer-width"));
+  assert.ok(html.includes("Florida Weather (90-Min Forecast)"));
+  assert.equal(html.includes('id="quickStatusPill"'), false);
+  assert.ok(html.includes('id="toggleTimelineControlsBtn"'));
+  assert.ok(html.includes('id="pinSummaryToggleBtn"'));
+  assert.ok(html.includes('class="infeasible-options"'));
+  assert.ok(html.includes("current_corridor_risk"));
   assert.ok(html.includes('autocomplete="off"'));
   assert.ok(html.includes("Average risk"));
   assert.ok(html.includes('id="closeMapDetailBtn"'));
@@ -167,7 +179,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("Statute Miles"));
   assert.ok(html.includes("box-sizing: border-box"));
   assert.ok(html.includes("overflow-x: clip"));
-  assert.ok(html.includes("quickStatusPill"));
+  assert.equal(html.includes('id="quickStatusPill"'), false);
   assert.ok(html.includes("legendToggleBtn"));
   assert.ok(html.includes("Hover over buttons"));
   assert.ok(html.includes("scrollWheelZoom: false"));
@@ -208,6 +220,8 @@ test("briefing model is a downstream deterministic summarizer only", async () =>
   assert.ok(server.includes("Summarize only the deterministic assessment below"));
   assert.ok(server.includes("Do NOT calculate, infer, rank, or change"));
   assert.ok(server.includes('source: "deterministic-fallback"'));
+  assert.ok(server.includes("statewide_peak_risk"));
+  assert.ok(server.includes("Whole-flight worst-case"));
 });
 
 test("live and placed hazards merge into one deterministic active hazard array", () => {

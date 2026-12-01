@@ -1002,6 +1002,21 @@ function compactBriefingAssessment(input) {
     overall_risk: {
       score: briefingNumber(overallRisk.score),
       status: briefingText(overallRisk.status, 40),
+      scope: "worst-case whole-flight assessment",
+    },
+    scoped_risk: {
+      current_corridor_risk: briefingNumber(
+        input.scoped_risk?.current_corridor_risk
+      ),
+      current_corridor_status: briefingText(
+        input.scoped_risk?.current_corridor_status,
+        40
+      ),
+      statewide_peak_risk: briefingNumber(
+        input.scoped_risk?.statewide_peak_risk
+      ),
+      frat_score: briefingNumber(input.scoped_risk?.frat_score),
+      frat_status: briefingText(input.scoped_risk?.frat_status, 40),
     },
     current_conditions: current
       ? {
@@ -1233,6 +1248,12 @@ function buildFallbackBriefing(assessment) {
     assessment.simulation?.peak_risk !== null
       ? ` Whole-flight summary for ${assessment.simulation.route || "the route"} at ${assessment.simulation.cruise_altitude_ft ?? "?"} ft MSL: average risk ${assessment.simulation.average_risk ?? "?"}/100, peak risk ${assessment.simulation.peak_risk}/100 at T+${assessment.simulation.peak_minute ?? "?"}m. ${assessment.simulation.main_hazards?.length ? `Main modeled hazards: ${assessment.simulation.main_hazards.join(", ")}.` : ""} ${assessment.simulation.active_maneuver ? `Active maneuver: ${assessment.simulation.active_maneuver}.` : ""}`
       : "";
+  const scopedRisk = assessment.scoped_risk || {};
+  const scopedRiskText =
+    scopedRisk.current_corridor_risk !== null &&
+    scopedRisk.current_corridor_risk !== undefined
+      ? ` Scope check: current/corridor risk ${scopedRisk.current_corridor_risk}/100 (${scopedRisk.current_corridor_status || "status unavailable"}); statewide peak risk ${scopedRisk.statewide_peak_risk ?? "unavailable"}/100; FRAT ${scopedRisk.frat_score ?? "unavailable"}/100 (${scopedRisk.frat_status || "status unavailable"}). These are separate deterministic measures.`
+      : "";
   const eventsText =
     current?.active_events?.length > 0
       ? ` Active modeled cells: ${current.active_events
@@ -1245,7 +1266,7 @@ function buildFallbackBriefing(assessment) {
   const overallText =
     assessment.overall_risk?.score !== null &&
     assessment.overall_risk?.score !== undefined
-      ? ` Overall worst-case flight risk is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}).`
+      ? ` Whole-flight worst-case assessment is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}); this is not the statewide peak score.`
       : "";
   const weatherProducts = assessment.weather_products;
   const frame = weatherProducts?.current_frame;
@@ -1306,7 +1327,7 @@ function buildFallbackBriefing(assessment) {
 
   return (
     `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
-    `${wholeFlightText}${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${qualityText}${fratText}${maneuverText}${airportsText} ` +
+    `${wholeFlightText}${scopedRiskText}${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${qualityText}${fratText}${maneuverText}${airportsText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
@@ -1332,7 +1353,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Summarize only the deterministic assessment below. Do NOT calculate, infer, rank, or change any score, status, route, altitude, or recommendation. Preserve every supplied number exactly. If a field is unavailable, say unavailable. Keep the response concise: current risk, deterministic recommended action, weather freshness, and required caveats. Distinguish observed weather, regional proxies, and forecasts. Never describe absent PIREPs as proof of clear air. Human pilot approval is required.",
+    "Summarize only the deterministic assessment below. Do NOT calculate, infer, rank, or change any score, status, route, altitude, or recommendation. Preserve every supplied number exactly and always label scope: current/corridor risk, statewide peak risk, whole-flight peak, and FRAT score are separate measures. Never combine them into a single GO/NO-GO claim. If a field is unavailable, say unavailable. Keep the response concise: current risk, whole-flight/statewide peaks, deterministic recommendation, weather freshness, and required caveats. Distinguish observed weather, regional proxies, and forecasts. Never describe absent PIREPs as proof of clear air. Human pilot approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 
