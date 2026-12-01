@@ -402,6 +402,46 @@ test("placed cells affect the grid only during their scheduled lifetime", () => 
   assert.equal(frames[8].gridCells.some((cell) => cell.convective), false);
 });
 
+test("placed preset weather drives shaded grid risk at the aircraft altitude", () => {
+  const placed = {
+    id: "severe-core",
+    lat: 28.15,
+    lon: -81.65,
+    startRadiusNm: 9,
+    endRadiusNm: 9,
+    presetKey: "large",
+    shape: "cylinder",
+    strengthProfile: "uniform",
+    headingDeg: 0,
+    speedKt: 0,
+    startMinute: 0,
+    durationMinutes: 30,
+    minAltFt: 0,
+    maxAltFt: 12000,
+  };
+  const zones =
+    mergeActiveHazards({ placedEvents: [placed] });
+  const frame = generateStatewideGrid({
+    inferredZones: zones,
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    cruiseAltitudeFt: 1500,
+    spacingDeg: 0.5,
+    endMinute: 0,
+  })[0];
+  const center = frame.gridCells.reduce(
+    (nearest, cell) =>
+      Math.hypot(cell.lat - placed.lat, cell.lon - placed.lon) <
+      Math.hypot(nearest.lat - placed.lat, nearest.lon - placed.lon)
+        ? cell
+        : nearest
+  );
+  assert.equal(center.status, "RED");
+  assert.ok(center.riskScore >= 80);
+  assert.ok(center.gustKt > 0);
+  assert.ok(center.visibilitySm < 10);
+  assert.ok(center.ceilingFt < 10000);
+});
+
 test("statewide grid interpolates hundreds of cells and applies low-altitude aircraft limits", () => {
   const timeline = generateStatewideGrid({
     metars: [

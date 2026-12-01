@@ -2,7 +2,12 @@ import {
   pointInFloridaBoundary,
 } from "../data/floridaBoundary.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
-import { evaluateLowAltitudeBand } from "./riskEngine.js";
+import {
+  evaluateLowAltitudeBand,
+  evaluateWeatherEventAtTime,
+  normalizeWeatherEvent,
+  sampleEventWeatherAtPoint,
+} from "./riskEngine.js";
 import { classifyCloudAltitudeBand } from "./cloudAndHazardLayers.js";
 import {
   classifyHazardAltitude,
@@ -295,7 +300,10 @@ export function generateStatewideGrid({
           typeof moved.radiusNm === "number"
             ? moved.radiusNm
             : 18;
-        if (separation <= coreRadius + 12) {
+        const isPlacedEvent = zone.origin === "user-placed";
+        const influenceRadius =
+          isPlacedEvent ? coreRadius : coreRadius + 12;
+        if (separation <= influenceRadius) {
           const altitude = classifyHazardAltitude({
             hazardType: zone.hazardType,
             cruiseAltitudeFt,
@@ -311,6 +319,36 @@ export function generateStatewideGrid({
               .includes("conv");
           const applicable = altitude.appliesAtAltitude !== false;
           convective = convective || (isConvective && applicable);
+          if (isPlacedEvent && applicable) {
+            const eventSnapshot =
+              evaluateWeatherEventAtTime(
+                normalizeWeatherEvent(zone),
+                minute
+              );
+            const sampled =
+              sampleEventWeatherAtPoint(eventSnapshot, point);
+            if (
+              eventSnapshot.active &&
+              sampled.distNm <= eventSnapshot.radiusNm
+            ) {
+              windKt = Math.max(
+                windKt,
+                Number(sampled.weather.wspd) || 0
+              );
+              gustKt = Math.max(
+                gustKt,
+                Number(sampled.weather.wgst) || 0
+              );
+              visibilitySm = Math.min(
+                visibilitySm,
+                Number(sampled.weather.visib)
+              );
+              ceilingFt = Math.min(
+                ceilingFt,
+                Number(sampled.weather.ceiling_ft)
+              );
+            }
+          }
           const type = String(zone.hazardType || "").toLowerCase();
           if (applicable && (type.includes("turb") || type.includes("ic") || type.includes("freez") || type.includes("fzlvl"))) {
             hazardPenalty = Math.max(hazardPenalty, 35);

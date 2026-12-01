@@ -61,6 +61,7 @@ export function mergeActiveHazards({
         .map((event, index) => {
           const preset = String(event.presetKey || "").toLowerCase();
           return {
+            ...event,
             id: event.id || `USER-WX-${index + 1}`,
             origin: "user-placed",
             hazardType:
