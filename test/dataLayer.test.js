@@ -168,6 +168,13 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes('id="closeMapDetailBtn"'));
   assert.ok(html.includes("seekStatewideMinute"));
   assert.ok(html.includes("isStatewideFrameReady"));
+  assert.ok(html.includes("activeWeatherFrameKey !== frameCacheKey"));
+  assert.ok(html.includes("weatherEvents = scenario.cells.map((cell) => ({ ...cell }));"));
+  const scenarioApply =
+    html.indexOf("weatherEvents = scenario.cells.map((cell) => ({ ...cell }));");
+  const scenarioReload =
+    html.indexOf("loadStatewideWeather();", scenarioApply);
+  assert.ok(scenarioReload > scenarioApply);
   assert.ok(html.includes("&grid_spacing=${GRID_SPACING_DEG}"));
   assert.equal(html.includes("minute=${encodeURIComponent(currentSimMinute)}"), false);
   assert.ok(html.includes("Minimum Altitude (ft MSL)"));

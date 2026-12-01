@@ -2317,6 +2317,7 @@
     let statewideWeatherLoading = false;
     let statewideWeatherReloadQueued = false;
     const weatherFrameCache = new Map();
+    let activeWeatherFrameKey = null;
     function retainWeatherFrames(key, payload) {
       weatherFrameCache.set(key, payload);
       while (weatherFrameCache.size > 12) {
@@ -2538,6 +2539,17 @@
             cruiseAltitudeProfile?.value || "1500",
           gridSpacing: GRID_SPACING_DEG,
         });
+        if (activeWeatherFrameKey !== frameCacheKey) {
+          statewideTimeline = [];
+          statewideGridTimeline = [];
+          statewideInferredHazardZones = [];
+          statewideAircraftCatalogTimeline = [];
+          weatherOverlayGroup.clearLayers();
+          cloudLayerGroup.clearLayers();
+          corridorOverlayGroup.clearLayers();
+          inferredHazardGroup.clearLayers();
+          activeWeatherFrameKey = frameCacheKey;
+        }
         const cachedPayload =
           weatherFrameCache.get(frameCacheKey);
         if (cachedPayload) {
@@ -2553,6 +2565,7 @@
           statewideAircraftCatalogTimeline = Array.isArray(
             cachedPayload.aircraftCatalogTimeline
           ) ? cachedPayload.aircraftCatalogTimeline : [];
+          activeWeatherFrameKey = frameCacheKey;
           renderStatewideMinute(currentSimMinute);
           return;
         }
@@ -6054,6 +6067,7 @@
           renderWeatherOverlays();
           refreshLiveZonesVisuals(null);
           map.setView([28.2, -81.9], 8);
+          loadStatewideWeather();
           form.requestSubmit();
         });
         cannedScenarioButtons.appendChild(button);
