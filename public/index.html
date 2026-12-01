@@ -307,6 +307,10 @@
       gap: 0.5rem;
     }
     .hidden { display: none; }
+    .workspace-weather .flight-only,
+    .workspace-flight .weather-only {
+      display: none;
+    }
     .pick-row {
       margin-top: 0.35rem;
       display: flex;
@@ -1353,13 +1357,13 @@
     </div>
     <div class="panel" id="timelineDrawerContent">
       <div class="panel-header">
-        <strong>Interactive Flight Timeline &amp; Decision Prompt</strong>
+        <strong id="timelinePanelTitle">90-Minute Weather Timeline</strong>
         <div>
-          <label class="inline-check" style="margin-top:0; margin-right:0.6rem;">
+          <label class="inline-check flight-only" style="margin-top:0; margin-right:0.6rem;">
             <input type="checkbox" id="pauseOnDecisionCheck" checked />
             Pause on threshold prompt
           </label>
-          <label class="inline-check" style="margin-top:0; margin-right:0.6rem;">
+          <label class="inline-check flight-only" style="margin-top:0; margin-right:0.6rem;">
             <input type="checkbox" id="uninterruptedReplayCheck" />
             Uninterrupted Replay
           </label>
@@ -1369,12 +1373,12 @@
         </div>
       </div>
       <div id="timelineControlsBody">
-      <div class="hint">
+      <div class="hint" id="timelinePlaybackHint">
         Playback paces by risk (~0.25s/step at 0 risk; slower at high risk) and pauses when risk reaches your threshold so you can choose a maneuver that alters the aircraft's path.
       </div>
       <div class="sim-bar">
         <button type="submit" id="assessSubmitBtn" class="flight-only">Assess Risk</button>
-        <button type="button" id="prevEventBtn" disabled>|&lt; Prev Event</button>
+        <button type="button" id="prevEventBtn" class="flight-only" disabled>|&lt; Prev Event</button>
         <button type="button" id="playSimBtn" disabled>Play</button>
         <button type="button" id="stepBackBtn">Back</button>
         <button type="button" id="stepFwdBtn">Fwd</button>
@@ -1404,13 +1408,13 @@
           Assess a route to generate a condensed whole-flight summary.
         </div>
       </section>
-      <details class="step-summary" id="decisionEventDetails">
+      <details class="step-summary flight-only" id="decisionEventDetails">
         <summary>Event Prompt History</summary>
         <div id="decisionEventLog" role="log" aria-live="polite">
           No prompt history yet.
         </div>
       </details>
-      <div id="decisionPromptPanel" class="decision-box hidden"></div>
+      <div id="decisionPromptPanel" class="decision-box hidden flight-only"></div>
       <div id="stepSummary" class="step-summary">
         Run <strong>Evaluate Flight Risk</strong> to step through flight timestamps and inspect optimal reroutes.
       </div>
@@ -1426,7 +1430,7 @@
         <span>Alternate: <strong>—</strong></span>
         <span>Active Maneuver: <strong>—</strong></span>
       </div>
-      <div id="weatherPointReadout" class="step-summary">
+      <div id="weatherPointReadout" class="step-summary weather-only">
         Weather Point: <strong>28.15, -81.65</strong> · Waiting for weather data
       </div>
       </div>
@@ -1712,6 +1716,7 @@
     const pinSummaryToggleBtn =
       document.getElementById("pinSummaryToggleBtn");
     pinSummaryToggleBtn.addEventListener("click", () => {
+      if (currentWorkspaceMode !== "weather") return;
       const collapsed = !weatherProbeReadout.classList.contains("hidden");
       weatherProbeReadout.classList.toggle("hidden", collapsed);
       pinSummaryToggleBtn.textContent =
@@ -1751,6 +1756,10 @@
       );
     });
     const flightModeBtn = document.getElementById("flightModeBtn");
+    const timelinePanelTitle =
+      document.getElementById("timelinePanelTitle");
+    const timelinePlaybackHint =
+      document.getElementById("timelinePlaybackHint");
     const aircraftRatingProfile = document.getElementById("aircraftRatingProfile");
     const cruiseAltitudeProfile = document.getElementById("cruiseAltitudeProfile");
     const showAirportsToggle = document.getElementById("showAirportsToggle");
@@ -2375,6 +2384,17 @@
     }
     let weatherProbePoint = { lat: 28.15, lon: -81.65 };
     let vocabularyMode = "plain";
+    function clearDisplayedWeatherFrames() {
+      statewideTimeline = [];
+      statewideGridTimeline = [];
+      statewideInferredHazardZones = [];
+      statewideAircraftCatalogTimeline = [];
+      weatherOverlayGroup.clearLayers();
+      cloudLayerGroup.clearLayers();
+      corridorOverlayGroup.clearLayers();
+      inferredHazardGroup.clearLayers();
+      activeWeatherFrameKey = null;
+    }
     function setWorkspaceMode(mode) {
       const nextMode = mode === "flight" ? "flight" : "weather";
       const modeChanged = currentWorkspaceMode !== nextMode;
@@ -2390,7 +2410,27 @@
       currentSimMinute = 0;
       timeSlider.value = 0;
       currentWorkspaceMode = nextMode;
+      document.body?.classList.toggle(
+        "workspace-weather",
+        currentWorkspaceMode === "weather"
+      );
+      document.body?.classList.toggle(
+        "workspace-flight",
+        currentWorkspaceMode === "flight"
+      );
       if (modeChanged) resetFlightToStart();
+      timelinePanelTitle.textContent =
+        currentWorkspaceMode === "weather"
+          ? "90-Minute Weather Timeline"
+          : "Interactive Flight Timeline & Decision Prompt";
+      timelinePlaybackHint.textContent =
+        currentWorkspaceMode === "weather"
+          ? "Weather playback advances through T+0m–T+90m forecast frames without moving an aircraft."
+          : "Playback paces by risk (~0.25s/step at 0 risk; slower at high risk) and pauses at decision prompts so you can choose a maneuver.";
+      globalThis.window?.syncDrawerForMode?.(
+        currentWorkspaceMode,
+        modeChanged
+      );
       weatherModeBtn.classList.toggle(
         "active-mode",
         currentWorkspaceMode === "weather"
@@ -2439,6 +2479,9 @@
           }
         }
         weatherProbeReadout.classList.remove("hidden");
+        pinSummaryToggleBtn.disabled = false;
+        pinSummaryToggleBtn.title =
+          "Show or hide the selected weather pin summary.";
         pinSummaryToggleBtn.textContent = "Hide Pin Summary";
         pinSummaryToggleBtn.setAttribute("aria-expanded", "true");
         weatherPointReadout.classList.remove("hidden");
@@ -2464,7 +2507,10 @@
           }
         }
         weatherProbeReadout.classList.add("hidden");
-        pinSummaryToggleBtn.textContent = "Show Pin Summary";
+        pinSummaryToggleBtn.disabled = true;
+        pinSummaryToggleBtn.textContent = "Pin Summary (Weather Mode)";
+        pinSummaryToggleBtn.title =
+          "Open the Florida Weather workspace to inspect map pins.";
         pinSummaryToggleBtn.setAttribute("aria-expanded", "false");
         weatherPointReadout.classList.add("hidden");
         if (typeof aircraftMarker !== "undefined") {
@@ -4556,6 +4602,16 @@
         };
         requestAnimationFrame(snapDuringTween);
       };
+      window.syncDrawerForMode = (mode, modeChanged) => {
+        if (!modeChanged) return;
+        const showWeatherControls = mode === "weather";
+        if (leftDrawer.classList.contains("open") !== showWeatherControls) {
+          setDrawer(leftDrawer, leftTab, showWeatherControls);
+        }
+        if (rightDrawer.classList.contains("open") === showWeatherControls) {
+          setDrawer(rightDrawer, rightTab, !showWeatherControls);
+        }
+      };
       leftTab.addEventListener("click", () => {
         const open = !leftDrawer.classList.contains("open");
         setDrawer(leftDrawer, leftTab, open);
@@ -6067,6 +6123,7 @@
           renderWeatherOverlays();
           refreshLiveZonesVisuals(null);
           map.setView([28.2, -81.9], 8);
+          clearDisplayedWeatherFrames();
           loadStatewideWeather();
           form.requestSubmit();
         });

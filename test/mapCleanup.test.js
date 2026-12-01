@@ -53,6 +53,8 @@ function setup() {
     timeReadout: element(),
     stepSummary: element(),
     flightTelemetryStrip: element(),
+    timelinePanelTitle: element(),
+    timelinePlaybackHint: element(),
     decisionPromptPanel: element(),
     weatherModeBtn: element(),
     flightModeBtn: element(),
@@ -78,6 +80,7 @@ function setup() {
     rerouteOverlayGroup: { count: 2, clearLayers() { this.count = 0; } },
     map: { closePopup() {}, hasLayer() { return false; }, removeLayer() {} },
     document: {
+      body: { classList: classes() },
       getElementById(id) {
         if (id === "clearCanvasBtn") {
           return { addEventListener(type, fn) { handlers.clear = fn; } };
