@@ -35,7 +35,7 @@ import {
   resolveAircraft,
   sampleEventWeatherAtPoint,
   simulateFlightTimeline,
-} from "../riskEngine.js";
+} from "../engine/riskEngine.js";
 
 const origin = { lat: 27.5, lon: -81, code: "KLAL" };
 const aircraftPos = { lat: 27.75, lon: -80.7 };

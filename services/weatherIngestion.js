@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
-import { parseMetarObservation } from "../riskEngine.js";
+import { parseMetarObservation } from "../engine/riskEngine.js";
 import { normalizeHazardFeature } from "../engine/cloudAndHazardLayers.js";
 import { assessDataFreshness } from "./dataFreshness.js";
 import { snapshotAdvisories } from "../engine/nowcast.js";

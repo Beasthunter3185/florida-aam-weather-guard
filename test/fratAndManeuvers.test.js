@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPreflightFRAT } from "../fratAutoFill.js";
+import { buildPreflightFRAT } from "../engine/fratAutoFill.js";
 import {
   calculateHoldingLapProfile,
   classifyHoldingAndManeuvers,
-} from "../holdingAndManeuvers.js";
+} from "../engine/holdingAndManeuvers.js";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
-import { AIRCRAFT_PRESETS } from "../riskEngine.js";
+import { AIRCRAFT_PRESETS } from "../engine/riskEngine.js";
 import { FRAT_VALIDATION_CASES } from "../data/fratValidationCases.js";
 
 test("missing live weather auto-fill produces a HOLD FRAT card", () => {

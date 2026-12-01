@@ -39,7 +39,7 @@ import {
   evaluateLowAltitudeBand,
   parseMetarObservation,
   simulateFlightTimeline,
-} from "../riskEngine.js";
+} from "../engine/riskEngine.js";
 
 test("Florida airport catalog has coordinates and an explicit observation mapping", () => {
   for (const airport of Object.values(FLORIDA_AIRPORTS)) {

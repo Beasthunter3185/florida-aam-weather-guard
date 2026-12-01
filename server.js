@@ -16,8 +16,8 @@ import {
   inferLiveHazardZones,
   mergeActiveHazards,
 } from "./engine/cloudAndHazardLayers.js";
-import { buildPreflightFRAT } from "./fratAutoFill.js";
-import { classifyHoldingAndManeuvers } from "./holdingAndManeuvers.js";
+import { buildPreflightFRAT } from "./engine/fratAutoFill.js";
+import { classifyHoldingAndManeuvers } from "./engine/holdingAndManeuvers.js";
 import { generateStatewideTimeline } from "./engine/statewideTimeline.js";
 import { generateStatewideGrid } from "./engine/statewideGrid.js";
 import { annotateHazardsForAltitude } from "./engine/weatherState.js";
@@ -39,7 +39,7 @@ import {
   evaluateCandidateAirports,
   simulateFlightTimeline,
   evaluateLowAltitudeBand,
-} from "./riskEngine.js";
+} from "./engine/riskEngine.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
