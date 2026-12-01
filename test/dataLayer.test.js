@@ -128,6 +128,13 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("Hide Expired Reports"));
   assert.ok(html.includes('id="editCellsBtn"'));
   assert.ok(html.includes('id="mapDetailPanel"'));
+  assert.ok(html.includes('id="assessSubmitBtn"'));
+  assert.ok(html.includes("TO/LND Available"));
+  assert.ok(html.includes("Preparing condensed whole-flight summary"));
+  assert.ok(html.includes("single pin"));
+  assert.ok(html.includes("--right-drawer-width"));
+  assert.ok(html.includes('autocomplete="off"'));
+  assert.ok(html.includes("Average risk"));
   assert.ok(html.includes('id="closeMapDetailBtn"'));
   assert.ok(html.includes("seekStatewideMinute"));
   assert.ok(html.includes("isStatewideFrameReady"));
@@ -139,7 +146,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("Decision &amp; Event Log"));
   assert.ok(html.includes("weatherDrawer"));
   assert.ok(html.includes("decisionDrawer"));
-  assert.ok(html.includes("Weather & Risk Probe"));
+  assert.ok(html.includes("Weather Drop Pin"));
   assert.ok(html.includes("weatherProbeReadout"));
   assert.ok(html.includes("Central Florida"));
   assert.ok(html.includes("z-index: 1450"));
@@ -190,6 +197,17 @@ test("hazard display explains incomplete bands and deduplicates why lines", asyn
   assert.equal(helpers.formatHazardVerticalBand({ minAltFt: 2000, maxAltFt: null }), "Base 2000 ft; top not reported");
   assert.equal(helpers.formatHazardVerticalBand({ minAltFt: null, maxAltFt: 4000 }), "Top 4000 ft; base not reported");
   assert.equal(helpers.formatHazardVerticalBand({ minAltFt: 2000, maxAltFt: 4000 }), "2000–4000 ft");
+});
+
+test("briefing model is a downstream deterministic summarizer only", async () => {
+  const server = await readFile(
+    path.resolve(process.cwd(), "server.js"),
+    "utf8"
+  );
+  assert.match(server, /const BRIEFING_MODELS = \["gemini-3\.5-flash-lite"\]/);
+  assert.ok(server.includes("Summarize only the deterministic assessment below"));
+  assert.ok(server.includes("Do NOT calculate, infer, rank, or change"));
+  assert.ok(server.includes('source: "deterministic-fallback"'));
 });
 
 test("live and placed hazards merge into one deterministic active hazard array", () => {

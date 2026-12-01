@@ -736,15 +736,30 @@ app.post("/api/assess", async (req, res) => {
         cruiseAltitudeFt: safeCruiseAltitudeFt,
       });
 
-  const airportEvaluations = usesLiveZones
-    ? evaluateCandidateAirports({
-        aircraft,
-        position: origin,
-        flightHeadingDeg: safeHeadingDeg,
-        metarsByStation: liveMetarsByStation || {},
-        tafs: weatherSnapshot?.taf?.data || [],
-      })
-    : [];
+  const calmMetarsByStation = usesLiveZones
+    ? null
+    : Object.fromEntries(
+        Object.values(FLORIDA_AIRPORTS).map((airport) => [
+          airport.metar_station_id,
+          {
+            station: airport.metar_station_id,
+            stationId: airport.metar_station_id,
+            source: "calm-baseline",
+            observedAt: new Date().toISOString(),
+            observedIso: new Date().toISOString(),
+            lat: airport.lat,
+            lon: airport.lon,
+            weather: { ...CLEAR_BASELINE_WEATHER },
+          },
+        ])
+      );
+  const airportEvaluations = evaluateCandidateAirports({
+    aircraft,
+    position: origin,
+    flightHeadingDeg: safeHeadingDeg,
+    metarsByStation: liveMetarsByStation || calmMetarsByStation || {},
+    tafs: weatherSnapshot?.taf?.data || [],
+  });
   const forecastFrames = usesLiveZones
     ? buildForecastFrames({
         aircraft,
@@ -880,13 +895,13 @@ app.post("/api/assess", async (req, res) => {
           fetchedAt: null,
           airports: [],
           forecast_frames: forecastFrames,
-          candidate_airports: [],
+          candidate_airports: airportEvaluations,
           product_status: {},
         },
   });
 });
 
-const BRIEFING_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
+const BRIEFING_MODELS = ["gemini-3.5-flash-lite"];
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -967,6 +982,22 @@ function compactBriefingAssessment(input) {
       total_flight_minutes: briefingNumber(
         input.simulation?.total_flight_minutes
       ),
+      route: briefingText(input.simulation?.route, 160),
+      cruise_altitude_ft: briefingNumber(
+        input.simulation?.cruise_altitude_ft
+      ),
+      average_risk: briefingNumber(input.simulation?.average_risk),
+      peak_risk: briefingNumber(input.simulation?.peak_risk),
+      peak_minute: briefingNumber(input.simulation?.peak_minute),
+      main_hazards: Array.isArray(input.simulation?.main_hazards)
+        ? input.simulation.main_hazards
+            .slice(0, 6)
+            .map((hazard) => briefingText(hazard, 80))
+        : [],
+      active_maneuver: briefingText(
+        input.simulation?.active_maneuver,
+        120
+      ),
     },
     overall_risk: {
       score: briefingNumber(overallRisk.score),
@@ -1022,6 +1053,11 @@ function compactBriefingAssessment(input) {
               option?.resulting_battery_pct
             ),
             detail: briefingText(option?.detail, 240),
+            expected_average_risk: briefingNumber(option?.expected_average_risk),
+            expected_peak_risk: briefingNumber(option?.expected_peak_risk),
+            risk_margin_below_threshold: briefingNumber(
+              option?.risk_margin_below_threshold
+            ),
           }))
         : [],
     },
@@ -1193,6 +1229,10 @@ function buildFallbackBriefing(assessment) {
   const currentText = current
     ? ` At T+${current.time_minute ?? "?"}m, modeled conditions are wind ${metrics.wind_kt ?? "unavailable"} kt, gust ${metrics.gust_kt ?? "unavailable"} kt, crosswind ${metrics.crosswind_kt ?? "unavailable"} kt, visibility ${metrics.vis_sm ?? "unavailable"} sm, ceiling ${metrics.ceiling_ft ?? "unavailable"} ft, and battery ${metrics.current_battery_pct ?? "unavailable"}%.`
     : "";
+  const wholeFlightText =
+    assessment.simulation?.peak_risk !== null
+      ? ` Whole-flight summary for ${assessment.simulation.route || "the route"} at ${assessment.simulation.cruise_altitude_ft ?? "?"} ft MSL: average risk ${assessment.simulation.average_risk ?? "?"}/100, peak risk ${assessment.simulation.peak_risk}/100 at T+${assessment.simulation.peak_minute ?? "?"}m. ${assessment.simulation.main_hazards?.length ? `Main modeled hazards: ${assessment.simulation.main_hazards.join(", ")}.` : ""} ${assessment.simulation.active_maneuver ? `Active maneuver: ${assessment.simulation.active_maneuver}.` : ""}`
+      : "";
   const eventsText =
     current?.active_events?.length > 0
       ? ` Active modeled cells: ${current.active_events
@@ -1232,7 +1272,12 @@ function buildFallbackBriefing(assessment) {
     : "";
   const hazardText =
     frame?.active_hazards?.length > 0
-      ? ` The T+ frame has ${frame.active_hazards.length} horizontal hazard intersection(s); vertical altitude match is not modeled.`
+      ? ` The T+ frame has ${frame.active_hazards.length} active hazard intersection(s) with deterministic altitude relevance: ${frame.active_hazards
+          .slice(0, 3)
+          .map((hazard) =>
+            `${hazard.hazardType || hazard.product || "hazard"} (${hazard.vertical_match || "altitude relevance unavailable"})`
+          )
+          .join("; ")}.`
       : "";
   const pirepText = frame
     ? ` Nearby PIREPs: ${frame.nearby_pireps?.length || 0}; no PIREP does not prove smooth or clear air.`
@@ -1261,7 +1306,7 @@ function buildFallbackBriefing(assessment) {
 
   return (
     `${aircraft.name} scored ${risk.score}/100 (${risk.status}) under "${storm_label}".` +
-    `${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${qualityText}${fratText}${maneuverText}${airportsText} ` +
+    `${wholeFlightText}${currentText}${eventsText}${overallText}${forecastText}${productSourceText}${hazardText}${pirepText}${qualityText}${fratText}${maneuverText}${airportsText} ` +
     `${triggersText} Recommended action: ${risk.action}${optimalText} ` +
     `Human pilot/operator approval is required before dispatch.`
   );
@@ -1287,7 +1332,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Do NOT recalculate or alter any numbers or risk statuses. Prioritize current conditions and the forecast frame at the selected T+ time. Explain the exact station/feed freshness reasons in dataQuality, distinguish observed weather from regional proxies and forecast data, and never describe absent PIREPs as proof of smooth or clear air. Cite inferred-live hazard source report IDs/tokens and note uncertainty. Hazard altitude match is unknown when not modeled. Compare airport candidates using only supplied metrics, call out unmet or unmodeled checks. Summarize the supplied PAVE FRAT and the 5-bucket maneuver classifications, including holding lap energy/drift and clearly tagged estimated battery values only when supplied, and remind the pilot that human approval is required.",
+    "Summarize only the deterministic assessment below. Do NOT calculate, infer, rank, or change any score, status, route, altitude, or recommendation. Preserve every supplied number exactly. If a field is unavailable, say unavailable. Keep the response concise: current risk, deterministic recommended action, weather freshness, and required caveats. Distinguish observed weather, regional proxies, and forecasts. Never describe absent PIREPs as proof of clear air. Human pilot approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 

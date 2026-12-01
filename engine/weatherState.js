@@ -275,6 +275,8 @@ export function evaluatePlaybackPrompt({
   activeManeuver = null,
   threshold = 50,
   reservePct = null,
+  cooldownMinutes = 5,
+  hysteresisPoints = 6,
 } = {}) {
   const risk = entry?.risk || {};
   const score = finiteNumber(risk.score) ?? 0;
@@ -289,6 +291,16 @@ export function evaluatePlaybackPrompt({
     ...(risk.event_entry_event_ids || []),
     entry?.intersecting_event_id,
   ].filter(Boolean))];
+  const hazardTypes = [...new Set(
+    (entry?.active_event_conditions || [])
+      .map((condition) => condition.hazard_type || condition.hazardType || "modeled-weather")
+      .filter(Boolean)
+  )];
+  const hazardSignature = hazardTypes.length
+    ? `${hazardTypes.sort().join("+")}|${risk.event_entry_prompt ? "entry" : "approach"}`
+    : hazardIds.length
+      ? `weather-events|${risk.event_entry_prompt ? "entry" : "approach"}`
+      : null;
   const previousIds = new Set(previous?.hazardIds || []);
   const newHazard = hazardIds.some((id) => !previousIds.has(id));
   const forecastIds = risk.preemptive_event_ids || [];
@@ -301,13 +313,45 @@ export function evaluatePlaybackPrompt({
   );
   const newForecast = forecastAvailable &&
     forecastIds.some((id) => !knownForecastIds.has(id));
+  const sameSignature =
+    hazardSignature !== null &&
+    hazardSignature === previous?.hazardSignature;
+  const minute = finiteNumber(entry?.time_minute);
+  const lastPromptMinute = finiteNumber(previous?.lastPromptMinute);
+  const inCooldown =
+    sameSignature &&
+    minute !== null &&
+    lastPromptMinute !== null &&
+    minute - lastPromptMinute >= 0 &&
+    minute - lastPromptMinute < cooldownMinutes;
+  const minorShift =
+    sameSignature &&
+    previousScore !== null &&
+    Math.abs(score - previousScore) < hysteresisPoints;
+  const meaningfulWorsening =
+    previousScore !== null &&
+    score >= previousScore + hysteresisPoints;
   let reason = "unchanged";
   if (hardStop) reason = "hard-stop";
-  else if (newHazard && (risk.event_entry_prompt || score >= threshold)) reason = "event-entry";
-  else if (newForecast) reason = "preemptive-hazard";
-  else if (score >= threshold && previousScore !== null && previousScore < threshold) reason = "threshold-crossing";
-  else if (activeManeuver && score >= threshold && score >= activeManeuver.initialScore + 10) reason = "risk-worsened";
-  return { shouldPrompt: reason !== "unchanged", reason, hardStop, hazardIds, forecastIds };
+  else if (!inCooldown && newHazard && !minorShift && (risk.event_entry_prompt || score >= threshold)) reason = "event-entry";
+  else if (!inCooldown && newForecast) reason = "preemptive-hazard";
+  else if (
+    !inCooldown &&
+    score >= threshold &&
+    previousScore !== null &&
+    previousScore < threshold &&
+    (meaningfulWorsening || !sameSignature)
+  ) reason = "threshold-crossing";
+  else if (!inCooldown && activeManeuver && score >= threshold && score >= activeManeuver.initialScore + 10 && meaningfulWorsening) reason = "risk-worsened";
+  return {
+    shouldPrompt: reason !== "unchanged",
+    reason,
+    hardStop,
+    hazardIds,
+    hazardSignature,
+    forecastIds,
+    lastPromptMinute: reason === "unchanged" ? lastPromptMinute : minute,
+  };
 }
 
 export function evaluateAltitudeWeatherRisk({

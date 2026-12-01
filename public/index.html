@@ -277,10 +277,11 @@
     }
     .right-drawer-tab {
       right: 0;
+      position: absolute;
       border-radius: 999px 0 0 999px;
     }
     .right-drawer-tab.open {
-      right: calc(25vw - 44px);
+      right: var(--right-drawer-width, 360px);
     }
     .decision-box {
       background: #eef7ff;
@@ -328,28 +329,31 @@
       box-shadow: 0 4px 14px rgba(18, 59, 98, 0.08);
     }
     .weather-probe-icon {
-      width: 34px;
-      height: 34px;
+      width: 26px;
+      height: 26px;
       border: 2px solid #ffffff;
-      border-radius: 50%;
-      background: #1d4ed8;
+      border-radius: 50% 50% 50% 0;
+      background: #dc2626;
       box-shadow: 0 5px 16px rgba(15, 41, 74, 0.32);
-      display: grid;
-      place-items: center;
+      position: relative;
+      transform: rotate(-45deg);
     }
     .weather-probe-icon::before,
     .weather-probe-icon::after {
       content: "";
       position: absolute;
       background: #ffffff;
+      transform: rotate(45deg);
     }
     .weather-probe-icon::before {
-      width: 18px;
-      height: 2px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      top: 7px;
+      left: 7px;
     }
     .weather-probe-icon::after {
-      width: 2px;
-      height: 18px;
+      display: none;
     }
     .weather-probe-readout {
       position: absolute;
@@ -738,19 +742,37 @@
     }
     .option-card {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) max-content;
-      align-items: center;
-      gap: 0.65rem 1rem;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 0.45rem 0.75rem;
       background: #ffffff;
       border: 1px solid #c9dced;
       border-radius: 8px;
-      padding: 0.55rem 0.75rem;
-      margin-top: 0.45rem;
+      padding: 0.45rem 0.6rem;
+      margin-top: 0.35rem;
     }
     .option-copy {
       min-width: 0;
       overflow-wrap: anywhere;
+      line-height: 1.35;
     }
+    .option-copy .hint { margin-top: 0.15rem; }
+    .option-copy .hint:last-child {
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .maneuver-card p { margin: 0.35rem 0 0; line-height: 1.35; }
+    .airport-status {
+      display: inline-flex;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .airport-status.available { background: #dcfce7; color: #166534; }
+    .airport-status.restricted { background: #fef3c7; color: #92400e; }
     .option-copy strong {
       overflow-wrap: anywhere;
     }
@@ -809,7 +831,7 @@
         left: calc(min(82vw, 100% - 180px) - 44px);
       }
       .right-drawer-tab.open {
-        right: calc(min(82vw, 100% - 180px) - 44px);
+        right: min(82vw, calc(100% - 180px));
       }
       .map-timeline-layout {
         grid-template-columns: 1fr;
@@ -853,11 +875,7 @@
       body { margin-top: 0.75rem; }
       .top-banner { padding: 0.85rem; }
       .top-banner .pick-row { justify-content: flex-start; }
-      .option-card {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0.45rem;
-        padding: 0.5rem;
-      }
+      .option-card { grid-template-columns: minmax(0, 1fr) auto; }
       .option-card > button { font-size: 0.82rem; }
     }
     pre {
@@ -947,7 +965,7 @@
     <span id="statewideCloudReadout" class="legend-item">Cloud Base: — · Coverage: —</span>
   </div>
 
-  <form id="assessForm">
+  <form id="assessForm" autocomplete="off">
     <div class="grid-3 flight-only" id="routeSettingsGrid">
       <label>
         Simulation / Live Mode
@@ -1264,6 +1282,7 @@
         Playback paces by risk (~0.25s/step at 0 risk; slower at high risk) and pauses when risk reaches your threshold so you can choose a maneuver that alters the aircraft's path.
       </div>
       <div class="sim-bar">
+        <button type="submit" id="assessSubmitBtn" class="flight-only">Assess Risk</button>
         <button type="button" id="prevEventBtn" disabled>|&lt; Prev Event</button>
         <button type="button" id="playSimBtn" disabled>Play</button>
         <button type="button" id="stepBackBtn">Back</button>
@@ -1279,6 +1298,7 @@
           </select>
         </label>
       </div>
+      <button type="button" id="briefingBtn" class="flight-only hidden" disabled>Regenerate Briefing</button>
       <div id="decisionEventLog" class="step-summary" role="log" aria-live="polite">
         Decision &amp; Event Log: no prompt history yet.
       </div>
@@ -1339,8 +1359,6 @@
       </div>
     </div>
 
-    <button type="submit" id="assessSubmitBtn" class="flight-only">Evaluate Flight Risk</button>
-    <button type="button" id="briefingBtn" class="flight-only" disabled>Generate Plain-English Briefing</button>
   </form>
 
   <h2 class="flight-only">Assessment Summary</h2>
@@ -1419,6 +1437,11 @@
     };
 
     const form = document.getElementById("assessForm");
+    document
+      .querySelectorAll("input:not([type='checkbox']), select")
+      .forEach((control) => {
+        control.setAttribute("autocomplete", "off");
+      });
     const aircraftPresetSelect = document.getElementById("aircraftRatingProfile");
     const aircraftResilienceReadout = document.getElementById(
       "aircraftResilienceReadout"
@@ -4116,6 +4139,10 @@
         active_event_conditions: hitting.map(
           ({ ev, snap, distNm, radialFactor, intensity }) => ({
             event_id: ev.id,
+            hazard_type:
+              ev.presetKey === "small"
+                ? "modeled-weather"
+                : "convective",
             distance_nm: Number(distNm.toFixed(1)),
             radius_nm: Number(snap.radiusNm.toFixed(1)),
             radial_factor: Number(radialFactor.toFixed(2)),
@@ -4271,6 +4298,10 @@
           leftOpen ? leftDrawer.offsetWidth : 0;
         const rightWidth =
           rightOpen ? rightDrawer.offsetWidth : 0;
+        rightTab.style.setProperty(
+          "--right-drawer-width",
+          `${rightDrawer.offsetWidth}px`
+        );
         const legendToggle =
           document.getElementById("legendToggleBtn");
         const legendPanel =
@@ -4373,6 +4404,10 @@
         }
         drawer.classList.toggle("open", open);
         tab.classList.toggle("open", open);
+        tab.style.setProperty(
+          "--right-drawer-width",
+          `${drawer.offsetWidth}px`
+        );
         tab.setAttribute("aria-expanded", open ? "true" : "false");
         window.updateMapAnchors?.();
         window.nudgeFloatingControls?.();
@@ -4860,21 +4895,21 @@
     const weatherProbeMarker = L.marker(
       [weatherProbePoint.lat, weatherProbePoint.lon],
       {
-        draggable: true,
+        draggable: false,
         keyboard: true,
-        title: "Weather and risk probe",
-        alt: "Draggable Florida weather probe",
+        title: "Weather drop pin",
+        alt: "Single Florida weather drop pin",
         icon: L.divIcon({
           className: "",
           html: '<div class="weather-probe-icon" aria-hidden="true"></div>',
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
+          iconSize: [28, 28],
+          iconAnchor: [14, 26],
         }),
         pane: "aircraftPane",
       }
     )
       .addTo(map)
-      .bindTooltip("Weather & Risk Probe", {
+      .bindTooltip("Weather Drop Pin · click the map to move this single pin", {
         direction: "top",
         offset: [0, -18],
       });
@@ -4887,23 +4922,6 @@
         latlng.lng <= -79.70
       );
     }
-
-    weatherProbeMarker.on("dragend", (event) => {
-      if (currentWorkspaceMode !== "weather") return;
-      const position = event.target.getLatLng();
-      if (!isInsideFloridaProbeArea(position)) {
-        weatherProbeMarker.setLatLng([
-          weatherProbePoint.lat,
-          weatherProbePoint.lon,
-        ]);
-        return;
-      }
-      weatherProbePoint = {
-        lat: Number(position.lat.toFixed(5)),
-        lon: Number(position.lng.toFixed(5)),
-      };
-      updateWeatherProbeReadout(currentSimMinute);
-    });
 
     map.on("click", (event) => {
       if (pickMode) return;
@@ -4919,6 +4937,9 @@
           weatherProbePoint.lat,
           weatherProbePoint.lon,
         ]);
+        if (!map.hasLayer(weatherProbeMarker)) {
+          weatherProbeMarker.addTo(map);
+        }
         updateWeatherProbeReadout(currentSimMinute);
       }
     });
@@ -6710,6 +6731,8 @@
           ...(pendingPrompt?.entry?.risk?.event_entry_event_ids || []),
           ...(pendingPrompt?.entry?.risk?.preemptive_event_ids || []),
         ].filter((id, index, list) => id && list.indexOf(id) === index),
+        hazardSignature:
+          previousFlightEntrySnapshot?.hazardSignature || null,
       };
 
       const step = getSimulationStepMinutes();
@@ -6968,7 +6991,9 @@
         score: currentScore,
         status: entry.risk.status,
         hazardIds: promptDecision.hazardIds,
+        hazardSignature: promptDecision.hazardSignature,
         forecastIds: promptDecision.forecastIds,
+        lastPromptMinute: promptDecision.lastPromptMinute,
       };
       const optimalId = entry.risk.optimal_decision?.id || null;
       const buttonsHtml = options
@@ -7004,6 +7029,7 @@
                       ? "Explicit Risk Override"
                       : "Not Feasible"
                   }</span>
+                  <div class="hint">Average risk <strong>${Number.isFinite(Number(opt.expected_average_risk)) ? Number(opt.expected_average_risk) : "—"}/100</strong> · Peak <strong>${Number.isFinite(Number(opt.expected_peak_risk)) ? Number(opt.expected_peak_risk) : "—"}/100</strong> · Margin below threshold <strong>${Number.isFinite(Number(opt.risk_margin_below_threshold)) ? Number(opt.risk_margin_below_threshold) : "—"}</strong></div>
                   <div class="hint" style="margin-top:0.2rem;">${opt.detail || ""}</div>
                 </div>
                 <button
@@ -7616,15 +7642,15 @@
             ? "unknown"
             : `${maneuver.battery_estimated ? "~" : ""}${maneuver.resulting_battery_pct}%${maneuver.battery_estimated ? " (est.)" : ""}`;
         detail.textContent =
-          `${maneuver.reason} Extra: ${maneuver.extra_distance_nm ?? 0} NM / ` +
-          `${maneuver.extra_minutes ?? 0} min; projected battery: ${batteryDisplay}.`;
+          `+${maneuver.extra_minutes ?? 0} min · +${maneuver.extra_distance_nm ?? 0} NM · ` +
+          `${batteryDisplay} battery`;
         card.appendChild(detail);
         if (maneuver.holding_profile) {
           const hold = document.createElement("p");
           hold.textContent =
-            `Holding estimate: ${maneuver.holding_profile.lap_count} lap(s), ` +
-            `${maneuver.holding_profile.wind_drift_nm_per_lap} NM crosswind drift/lap, ` +
-            `${maneuver.holding_profile.estimated_energy_burn_pct ?? "unknown"}% energy burn.`;
+            `${maneuver.holding_profile.lap_count} lap(s) · ` +
+            `${maneuver.holding_profile.wind_drift_nm_per_lap} NM drift/lap · ` +
+            `${maneuver.holding_profile.estimated_energy_burn_pct ?? "?"}% burn`;
           card.appendChild(hold);
         }
         maneuverCard.appendChild(card);
@@ -7708,24 +7734,23 @@
         ? viable
             .map(
               (airport) =>
-                `${airport.icao} (${airport.distance_nm ?? "?"} NM, arrival battery ${airport.projected_arrival_battery_pct ?? "?"}%, METAR ${airport.observation_station} ${airport.observation_distance_nm ?? "?"} NM away/${airport.spatial_uncertainty} uncertainty)`
+                `${airport.icao} <span class="airport-status available">TO/LND Available</span> · ${airport.distance_nm ?? "?"} NM · ${airport.projected_arrival_battery_pct ?? "?"}% battery`
             )
             .join(", ")
-        : "No airport currently meets all modeled checks; missing/stale weather is not treated as safe.";
+        : airports
+            .slice(0, 5)
+            .map((airport) =>
+              `${airport.icao} <span class="airport-status restricted">TO/LND ${airport.availability || "Restricted"}</span>`
+            )
+            .join(", ") || "No airport weather assessment available.";
       const frameText = frame
         ? `T+${frame.time_minute}m ${frame.status}: wind ${frame.wind_kt ?? "?"} kt / gust ${frame.gust_kt ?? "?"} kt, visibility ${frame.visibility_sm ?? "?"} SM, ceiling ${frame.ceiling_ft ?? "?"} ft, projected battery ${frame.projected_battery_pct ?? "?"}%, freshness ${frame.freshness_state}.`
         : "No forecast frame is available.";
-      const unmodeled = viable
-        .flatMap((airport) => airport.unmodeled_checks_required || [])
-        .filter((check, index, list) => list.indexOf(check) === index);
-      weatherProductSummary.textContent = [
-        `Products (${products.source || "unknown"}): ${productSources || "status unavailable"}.`,
-        frameText,
-        `Modeled viable airport candidates: ${airportText}`,
-        unmodeled.length
-          ? `Verify separately: ${unmodeled.join(", ")}.`
-          : "Small-field runway, NOTAM, lighting, and charging checks are not modeled.",
-      ].join("\n");
+      weatherProductSummary.innerHTML = [
+        `<strong>${products.source || "Weather source unavailable"}</strong> · ${frameText}`,
+        `<strong>Airports:</strong> ${airportText}`,
+        `<span class="hint">${productSources || "Product status unavailable"} · Runway, NOTAM, lighting, charging and services require separate verification.</span>`,
+      ].join("<br>");
     }
 
     timeSlider.addEventListener("input", () => {
@@ -7795,6 +7820,40 @@
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const validateSelectValue = (select, label) => {
+        const option = Array.from(select.options).find(
+          (candidate) => candidate.value === select.value && !candidate.disabled
+        );
+        if (!option) {
+          select.setCustomValidity(`Choose a valid ${label}.`);
+          select.reportValidity();
+          throw new Error(`Invalid ${label} selection.`);
+        }
+        select.setCustomValidity("");
+        return option.value;
+      };
+      let validAircraftPreset;
+      try {
+        validAircraftPreset = validateSelectValue(
+          aircraftPresetSelect,
+          "aircraft profile"
+        );
+        validateSelectValue(originSelect, "origin");
+        validateSelectValue(destSelect, "destination");
+        validateSelectValue(stationSelect, "weather zone");
+        if (
+          originPoint.code !== originSelect.value ||
+          destPoint.code !== destSelect.value
+        ) {
+          throw new Error("Origin/destination coordinates do not match the selected airports. Re-select them.");
+        }
+        if (aircraftRatingProfile.value !== validAircraftPreset) {
+          throw new Error("Aircraft selectors do not match. Re-select the aircraft profile.");
+        }
+      } catch (error) {
+        output.textContent = `Selection error: ${error.message}`;
+        return;
+      }
       resetBranchedFlightState();
       const requestId = ++assessmentRequestId;
       assessmentInProgress = true;
@@ -7894,7 +7953,7 @@
         renderWeatherProductSummary(0);
         briefingBtn.disabled = false;
         briefingOutput.textContent =
-          "Click 'Generate Plain-English Briefing' to summarize this assessment.";
+          "Preparing condensed whole-flight summary...";
 
         if (data.live_meta?.observedIso) {
           telemetryBanner.innerHTML =
@@ -7933,6 +7992,7 @@
             "Timeline unavailable—ensure server.js is restarted and running the updated build.";
         }
         updateAircraftMarkerAtTime(currentSimMinute, false);
+        window.setTimeout(() => briefingBtn.click(), 0);
       } catch (err) {
         if (requestId !== assessmentRequestId) return;
         assessmentInProgress = false;
@@ -8002,9 +8062,28 @@
             extra_distance_nm: option.extra_distance_nm,
             extra_minutes: option.extra_minutes,
             resulting_battery_pct: option.resulting_battery_pct,
+            expected_average_risk: option.expected_average_risk,
+            expected_peak_risk: option.expected_peak_risk,
+            risk_margin_below_threshold:
+              option.risk_margin_below_threshold,
             detail: option.detail,
           }))
         : [];
+      const riskTimeline = Array.isArray(assessment.simulation?.timeline)
+        ? assessment.simulation.timeline
+        : [];
+      const riskScores = riskTimeline
+        .map((entry) => Number(entry?.risk?.score))
+        .filter(Number.isFinite);
+      const peakEntry = riskTimeline.find(
+        (entry) => Number(entry?.risk?.score) === Math.max(0, ...riskScores)
+      );
+      const wholeFlightHazards = [...new Set(
+        riskTimeline.flatMap((entry) => [
+          ...(entry.active_event_ids || []),
+          entry.intersecting_event_id,
+        ]).filter(Boolean)
+      )];
       return {
         aircraft: {
           name: assessment.aircraft?.name,
@@ -8020,6 +8099,20 @@
           action_threshold: assessment.simulation?.action_threshold,
           total_flight_minutes:
             assessment.simulation?.total_flight_minutes,
+          route: `${originPoint.name || originPoint.code} to ${destPoint.name || destPoint.code}`,
+          cruise_altitude_ft:
+            Number(cruiseAltitudeProfile.value) || 1500,
+          average_risk:
+            riskScores.length
+              ? Number(
+                  (riskScores.reduce((sum, value) => sum + value, 0) /
+                    riskScores.length).toFixed(1)
+                )
+              : null,
+          peak_risk: riskScores.length ? Math.max(...riskScores) : null,
+          peak_minute: peakEntry?.time_minute ?? null,
+          main_hazards: wholeFlightHazards.slice(0, 6),
+          active_maneuver: activeManeuverPlan?.title || null,
         },
         overall_risk: {
           score: assessment.risk?.score,
@@ -8148,7 +8241,7 @@
       if (!lastAssessment) return;
 
       briefingBtn.disabled = true;
-      briefingOutput.textContent = "Generating plain-English briefing...";
+      briefingOutput.textContent = "Summarizing the deterministic assessment...";
 
       try {
         const res = await fetch("/api/briefing", {

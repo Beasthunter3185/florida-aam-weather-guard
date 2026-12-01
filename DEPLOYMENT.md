@@ -110,3 +110,10 @@ scenario testing. Use **Edit Cells** to select and drag placed cells or adjust
 their exact radius, motion, duration, and altitude band. Live-only mode locks
 custom editing and ignores preserved custom cells for scoring until a
 custom-capable mode is selected.
+
+Decision prompts cluster same-category overlapping hazards and use a short
+cooldown plus risk hysteresis so minor score movement does not repeatedly pause
+playback. Candidate routes may include deterministic lateral low-risk corridors;
+each option reports its modeled average risk, peak risk, and margin below the
+decision threshold. Gemini briefings consume only those already-computed values
+for concise wording and never recalculate or override them.

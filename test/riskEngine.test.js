@@ -20,6 +20,7 @@ import {
   computeSegmentRisk,
   destinationPoint,
   estimateAircraftResilience,
+  evaluateCandidateAirports,
   evaluateLowAltitudeBand,
   evaluatePromptTrigger,
   evaluate3DLookahead,
@@ -182,6 +183,157 @@ test("playback prompts distinguish threshold, cell entry, and new actionable loo
   assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous }).reason, "preemptive-hazard");
   assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous: { ...previous, forecastIds: ["B"] } }).shouldPrompt, false);
   assert.equal(evaluatePlaybackPrompt({ entry: { risk: { score: 0, status: "HOLD", triggers: [] } }, previous }).reason, "hard-stop");
+});
+
+test("playback prompts cluster same-type cells and cool down minor shifts", () => {
+  const base = {
+    time_minute: 10,
+    active_event_ids: ["A", "B"],
+    active_event_conditions: [
+      { event_id: "A", hazard_type: "convective" },
+      { event_id: "B", hazard_type: "convective" },
+    ],
+    risk: {
+      score: 52,
+      status: "CAUTION",
+      triggers: [],
+      event_entry_prompt: true,
+    },
+  };
+  const previous = {
+    time_minute: 9,
+    score: 50,
+    hazardIds: ["A"],
+    hazardSignature: "convective|entry",
+    lastPromptMinute: 9,
+  };
+  const clustered = evaluatePlaybackPrompt({ entry: base, previous });
+  assert.equal(clustered.shouldPrompt, false);
+  assert.equal(clustered.hazardSignature, "convective|entry");
+  const later = evaluatePlaybackPrompt({
+    entry: {
+      ...base,
+      time_minute: 12,
+      risk: { ...base.risk, score: 65 },
+    },
+    previous,
+  });
+  assert.equal(later.shouldPrompt, false);
+  const changed = evaluatePlaybackPrompt({
+    entry: {
+      ...base,
+      time_minute: 15,
+      risk: { ...base.risk, score: 60, event_entry_prompt: true },
+    },
+    previous: { ...previous, lastPromptMinute: 8, score: 45, hazardIds: ["old"] },
+  });
+  assert.equal(changed.shouldPrompt, true);
+});
+
+test("low-risk corridor maneuvers expose objective route-risk metrics", () => {
+  const corridorOrigin = { lat: 28, lon: -82 };
+  const corridorDestination = { lat: 28.5, lon: -81 };
+  const result = simulateFlightTimeline({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    baselineWeather: CLEAR_BASELINE_WEATHER,
+    origin: corridorOrigin,
+    destination: corridorDestination,
+    routeDistanceNm: 60,
+    actionThreshold: 50,
+    weatherEvents: [{
+      id: "CORRIDOR-H",
+      presetKey: "medium",
+      lat: 28.25,
+      lon: -81.5,
+      speedKt: 0,
+      durationMinutes: 30,
+      startRadiusNm: 6,
+    }],
+  });
+  const options = result.timeline.flatMap((entry) => entry.risk.pilot_options || []);
+  const lowRisk = options.find(
+    (option) =>
+      option.kind === "low_risk_corridor" ||
+      option.risk_minimizing === true
+  );
+  assert.ok(lowRisk, "a lower-risk lateral corridor should be offered");
+  assert.ok(Number.isFinite(lowRisk.expected_average_risk));
+  assert.ok(Number.isFinite(lowRisk.expected_peak_risk));
+  assert.ok(Number.isFinite(lowRisk.risk_margin_below_threshold));
+  assert.ok(lowRisk.expected_peak_risk <= 100);
+});
+
+test("airport availability and weather-expiry hold are deterministic", () => {
+  const clearMetars = Object.fromEntries(
+    Object.values(FLORIDA_AIRPORTS).map((airport) => [
+      airport.metar_station_id,
+      {
+        station: airport.metar_station_id,
+        observedAt: new Date().toISOString(),
+        lat: airport.lat,
+        lon: airport.lon,
+        weather: CLEAR_BASELINE_WEATHER,
+      },
+    ])
+  );
+  const airports = evaluateCandidateAirports({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    position: { lat: 28, lon: -82 },
+    metarsByStation: clearMetars,
+  });
+  assert.ok(airports.length > 0);
+  const availableAirport = airports.find(
+    (airport) => airport.availability === "AVAILABLE"
+  );
+  assert.ok(availableAirport);
+  assert.equal(availableAirport.takeoff_available, true);
+  assert.equal(availableAirport.landing_available, true);
+
+  const event = {
+    id: "EXPIRING",
+    active: true,
+    expired: false,
+    minutesUntilStart: 0,
+    remainingMinutes: 7,
+    presetKey: "medium",
+    strengthProfile: "uniform",
+    radialDecayPerNm: 0,
+    windKt: 35,
+    gustKt: 45,
+    visib: 1,
+    ceiling_ft: 600,
+    wxString: "TSRA",
+    position: { lat: 28.1, lon: -81.8 },
+    radiusNm: 12,
+    headingDeg: 90,
+    speedKt: 0,
+  };
+  const risk = computeSegmentRisk({
+    aircraft: AIRCRAFT_PRESETS.regional_ctol,
+    weather: {
+      wspd: 35,
+      wgst: 45,
+      wdir: 180,
+      visib: 1,
+      ceiling_ft: 600,
+      wxString: "TSRA",
+    },
+    routeDistanceNm: 35,
+    flownDistanceNm: 5,
+    aircraftPos: event.position,
+    origin: { lat: 28, lon: -82 },
+    destination: { lat: 28.4, lon: -81.3 },
+    intersectingEvent: event,
+    activeEventSnapshots: [event],
+    actionThreshold: 50,
+  });
+  const hold = risk.pilot_options.find(
+    (option) => option.holding_until_weather_clear === true
+  );
+  assert.ok(hold);
+  assert.equal(hold.holding_until_weather_clear, true);
+  assert.equal(hold.clearance_wait_minutes, 7);
+  assert.ok(hold.extra_minutes >= 7);
 });
 const severeWeather = {
   wspd: 20,
@@ -450,13 +602,17 @@ test("entering a cell prompts below the risk threshold and offers bounded edge s
     intersectingEvent: event,
     activeEventSnapshots: [event],
   });
-  const skirts = risk.pilot_options.filter((option) => option.kind === "skirt");
+  const skirts = risk.pilot_options.filter(
+    (option) =>
+      option.kind === "skirt" ||
+      option.kind === "low_risk_corridor"
+  );
   const feasibleSkirts = skirts.filter((option) => option.feasible);
 
   assert.ok(risk.score < DEFAULT_ACTION_THRESHOLD);
   assert.equal(risk.event_entry_prompt, true);
   assert.deepEqual(risk.event_entry_event_ids, [event.id]);
-  assert.equal(skirts.length, 2);
+  assert.ok(skirts.length >= 2);
   assert.ok(feasibleSkirts.length > 0);
   assert.ok(
     feasibleSkirts.every(
