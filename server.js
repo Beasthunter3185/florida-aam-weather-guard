@@ -294,10 +294,10 @@ app.get("/api/weather-state", async (req, res) => {
       )
     );
     const gridSpacingDeg = Math.min(
-      0.09,
+      0.18,
       Math.max(
         0.045,
-        toFiniteNumber(req.query.grid_spacing, 0.045)
+        toFiniteNumber(req.query.grid_spacing, 0.18)
       )
     );
     const requestedMinute =

@@ -144,6 +144,11 @@
       box-shadow: 0 2px 7px rgba(18, 59, 98, 0.12);
       transform: translateY(-1px);
     }
+    button.danger {
+      color: #991b1b;
+      background: #fff1f2;
+      border-color: #fca5a5;
+    }
     button[type="submit"],
     #playSimBtn,
     #placeEventBtn,
@@ -1113,7 +1118,10 @@
     </div>
 
     <div id="customAircraftPanel" class="panel hidden">
-      <strong>Custom aircraft profile</strong>
+      <div class="panel-header">
+        <strong>Custom aircraft profile</strong>
+        <button type="button" id="closeCustomAircraftPanelBtn" aria-label="Close custom aircraft profile">×</button>
+      </div>
       <div class="hint">
         These generic simulation values do not represent certified aircraft limits or fuel/battery performance. Trainer profiles use the same simplified range-based energy model as the electric profiles.
       </div>
@@ -1164,7 +1172,10 @@
           Simulate IFR capability
         </label>
       </fieldset>
-      <button type="button" id="saveCustomAircraftPreset">Save Custom Aircraft Preset</button>
+      <div class="pick-row">
+        <button type="button" id="saveCustomAircraftPreset">Save Custom Aircraft Preset</button>
+        <button type="button" id="removeCustomAircraftPreset" class="danger">Remove Custom Aircraft Preset</button>
+      </div>
     </div>
 
     <div class="grid-2 flight-only" id="originDestinationGrid">
@@ -1596,7 +1607,7 @@
     const stormSelect = document.getElementById("storm_preset");
     const returnLiveWeatherBtn = document.getElementById("returnLiveWeatherBtn");
     const LIVE_METAR_CACHE_TTL_MS = 5 * 60 * 1000;
-    const GRID_SPACING_DEG = 0.09;
+    const GRID_SPACING_DEG = 0.18;
     const actionThresholdInput = document.getElementById("action_threshold");
     const stationSelect = document.getElementById("station");
     const alternateSelect = document.getElementById("alternate_preset");
@@ -2101,6 +2112,14 @@
         aircraftPresetSelect.value.startsWith("custom:");
       customAircraftPanel.classList.toggle("hidden", !isCustom);
       customAircraftFields.disabled = !isCustom;
+      const removeCustomBtn =
+        document.getElementById("removeCustomAircraftPreset");
+      if (removeCustomBtn) {
+        removeCustomBtn.classList.toggle(
+          "hidden",
+          !aircraftPresetSelect.value.startsWith("custom:")
+        );
+      }
       if (isCustom) {
         const profile = getCustomAircraftByValue(aircraftPresetSelect.value);
         if (profile) {
@@ -2163,10 +2182,12 @@
         entry.rating ||
         entry.aircraft?.rating ||
         (entry.aircraft?.ifr_certified ? "IFR" : "VFR");
-      if (Number.isFinite(entry.riskScore)) {
-        return `${name} (${rating}) — Risk ${entry.riskScore}/100 (${entry.status || "GO"})`;
-      }
-      const resilience = presetResilienceIndexes[entry.key];
+      const resilience = Number.isFinite(entry.resilience)
+        ? entry.resilience
+        : presetResilienceIndexes[entry.key] ??
+          (entry.aircraft
+            ? estimateResilienceIndex(entry.aircraft)
+            : null);
       return Number.isFinite(resilience)
         ? `${name} (${rating}) — Resilience ${resilience}/100`
         : `${name} (${rating})`;
@@ -2281,7 +2302,7 @@
       }
       syncCustomAircraftForm();
       updateAircraftResilienceReadout();
-      if (currentWorkspaceMode === "weather") loadStatewideWeather();
+      if (currentWorkspaceMode === "weather") scheduleStatewideWeatherLoad();
     });
     customAircraftFields.addEventListener("input", updateAircraftResilienceReadout);
     customAircraftFields.addEventListener("change", updateAircraftResilienceReadout);
@@ -2378,6 +2399,7 @@
     let statewideInferredHazardZones = [];
     let statewideWeatherLoading = false;
     let statewideWeatherReloadQueued = false;
+    let statewideLoadTimer = null;
     const weatherFrameCache = new Map();
     let activeWeatherFrameKey = null;
     function retainWeatherFrames(key, payload) {
@@ -2581,6 +2603,14 @@
       }
     }
 
+    function scheduleStatewideWeatherLoad(delayMs = 220) {
+      if (statewideLoadTimer) clearTimeout(statewideLoadTimer);
+      statewideLoadTimer = setTimeout(() => {
+        statewideLoadTimer = null;
+        loadStatewideWeather();
+      }, delayMs);
+    }
+
     async function loadStatewideWeather() {
       if (statewideWeatherLoading) {
         statewideWeatherReloadQueued = true;
@@ -2629,14 +2659,6 @@
           gridSpacing: GRID_SPACING_DEG,
         });
         if (activeWeatherFrameKey !== frameCacheKey) {
-          statewideTimeline = [];
-          statewideGridTimeline = [];
-          statewideInferredHazardZones = [];
-          statewideAircraftCatalogTimeline = [];
-          weatherOverlayGroup.clearLayers();
-          cloudLayerGroup.clearLayers();
-          corridorOverlayGroup.clearLayers();
-          inferredHazardGroup.clearLayers();
           activeWeatherFrameKey = frameCacheKey;
         }
         const cachedPayload =
@@ -2965,7 +2987,7 @@
         syncCustomAircraftForm();
         updateAircraftResilienceReadout();
       }
-      loadStatewideWeather();
+      scheduleStatewideWeatherLoad();
     });
     cruiseAltitudeProfile.addEventListener("change", () => {
       stopPlayback();
@@ -2973,7 +2995,7 @@
       if (currentWorkspaceMode === "flight") {
         if (lastAssessment) form.requestSubmit();
       }
-      loadStatewideWeather();
+      scheduleStatewideWeatherLoad();
     });
 
     document
@@ -2993,6 +3015,32 @@
         aircraftPresetSelect.value = "custom";
         syncCustomAircraftForm();
         updateAircraftResilienceReadout();
+      });
+
+    document
+      .getElementById("closeCustomAircraftPanelBtn")
+      .addEventListener("click", () => {
+        aircraftRatingProfile.value = "regional_ctol";
+        aircraftPresetSelect.value = "regional_ctol";
+        syncCustomAircraftForm();
+        updateAircraftResilienceReadout();
+        scheduleStatewideWeatherLoad();
+      });
+
+    document
+      .getElementById("removeCustomAircraftPreset")
+      .addEventListener("click", () => {
+        const key = aircraftPresetSelect.value;
+        if (!key.startsWith("custom:")) return;
+        saveCustomAircraftProfiles(
+          customAircraftProfiles.filter((profile) => profile.key !== key)
+        );
+        aircraftRatingProfile.value = "regional_ctol";
+        aircraftPresetSelect.value = "regional_ctol";
+        rebuildUnifiedAircraftDropdowns();
+        syncCustomAircraftForm();
+        updateAircraftResilienceReadout();
+        scheduleStatewideWeatherLoad();
       });
 
     document
@@ -3040,7 +3088,7 @@
         aircraftRatingProfile.value = key;
         aircraftPresetSelect.value = key;
         rebuildUnifiedAircraftDropdowns();
-        loadStatewideWeather();
+        scheduleStatewideWeatherLoad();
       });
 
     document
@@ -5591,7 +5639,7 @@
           (s) => s.time_minute === currentSimMinute
         )?.active_zone_code || stationSelect.value;
       refreshLiveZonesVisuals(activeZone);
-      loadStatewideWeather();
+      scheduleStatewideWeatherLoad();
     });
     syncWeatherModeGate();
     stationSelect.addEventListener("change", () => {
@@ -5880,7 +5928,7 @@
       renderWeatherOverlays();
       refreshLiveZonesVisuals(stationSelect.value);
       stepSummary.textContent = "Loading live Florida weather shading...";
-      loadStatewideWeather();
+      scheduleStatewideWeatherLoad();
     });
 
     function setWeatherEditMode(enabled) {

@@ -170,6 +170,19 @@ test("flight setup controls collapse with a shared map viewport control", () => 
   assert.match(html, /body\.workspace-weather #toggleSetupControlsBtn/);
 });
 
+test("aircraft dropdowns retain resilience labels and custom configs can close or remove", () => {
+  assert.match(html, /closeCustomAircraftPanelBtn/);
+  assert.match(html, /removeCustomAircraftPreset/);
+  assert.match(html, /Resilience \$\{resilience\}\/100/);
+  assert.doesNotMatch(html, /\$\{name\} \$\{rating\}.*Risk \$\{entry\.riskScore\}/);
+});
+
+test("shader requests use the faster coarse grid and debounce vehicle changes", () => {
+  assert.match(html, /const GRID_SPACING_DEG = 0\.18/);
+  assert.match(html, /function scheduleStatewideWeatherLoad/);
+  assert.match(html, /scheduleStatewideWeatherLoad\(\)/);
+});
+
 test("full reset and canvas clear remove flight graphics without losing setup", () => {
   for (const action of ["reset", "clear"]) {
     const { context, handlers } = setup();
