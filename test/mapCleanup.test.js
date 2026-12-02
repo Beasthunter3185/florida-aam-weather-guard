@@ -154,6 +154,14 @@ test("briefing formatter strips Markdown headings and renders the assessment tit
   assert.match(html, /Flight Risk Assessment Summary/);
 });
 
+test("legacy demo buttons are removed and live frame reuse is enabled", () => {
+  assert.doesNotMatch(html, /Space Coast Demo/);
+  assert.doesNotMatch(html, /Overlapping Cells Demo/);
+  assert.doesNotMatch(html, /Three-Cell Mixed Demo/);
+  assert.match(html, /Loading live Florida weather shading/);
+  assert.match(html, /while \(weatherFrameCache\.size > 20\)/);
+});
+
 test("full reset and canvas clear remove flight graphics without losing setup", () => {
   for (const action of ["reset", "clear"]) {
     const { context, handlers } = setup();

@@ -59,7 +59,7 @@ app.use(express.static(path.join(__dirname, "public")));
 const METAR_CACHE_TTL_MS = 5 * 60 * 1000;
 let batchMetarCache = { fetchedAt: 0, data: null, snapshot: null };
 let weatherSnapshotRequest = null;
-const WEATHER_STATE_CACHE_TTL_MS = 5 * 1000;
+const WEATHER_STATE_CACHE_TTL_MS = 5 * 60 * 1000;
 const weatherStateCache = new Map();
 const NOWCAST_SAMPLE_INTERVAL_MS = Math.max(
   5 * 60000,
@@ -508,7 +508,7 @@ app.get("/api/weather-state", async (req, res) => {
       cachedAt: Date.now(),
       payload: weatherStatePayload,
     });
-    if (weatherStateCache.size > 8) {
+    if (weatherStateCache.size > 32) {
       const oldestKey =
         weatherStateCache.keys().next().value;
       if (oldestKey) weatherStateCache.delete(oldestKey);
@@ -1529,4 +1529,11 @@ process.on("uncaughtException", (error) => {
 
 app.listen(port, host, () => {
   console.log(`Florida AAM Weather Guard running at http://${host}:${port}`);
+  setTimeout(() => {
+    getWeatherSnapshot()
+      .then(() => console.log("[startup] live weather snapshot preloaded"))
+      .catch((error) =>
+        console.warn(`[startup] live weather preload failed: ${error?.message || error}`)
+      );
+  }, 1000);
 });

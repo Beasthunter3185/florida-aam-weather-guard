@@ -1009,11 +1009,6 @@
         <span class="title-notice">Tip: Hover over controls or weather terms for explanations.</span>
       </div>
     </div>
-    <div class="pick-row">
-      <button type="button" id="spaceCoastDemoBtn">Space Coast Demo (KCOI → KLAL)</button>
-      <button type="button" id="overlapDemoBtn">Overlapping Cells Demo</button>
-      <button type="button" id="threeCellDemoBtn">Three-Cell Mixed Demo</button>
-    </div>
     <div id="cannedScenarioButtons" class="pick-row" aria-label="Calm baseline canned scenarios">
       <span class="consumer-badge">Calm-baseline test scenarios:</span>
     </div>
@@ -1568,9 +1563,6 @@
     );
     const customAircraftPanel = document.getElementById("customAircraftPanel");
     const customAircraftFields = document.getElementById("customAircraftFields");
-    const spaceCoastDemoBtn = document.getElementById("spaceCoastDemoBtn");
-    const overlapDemoBtn = document.getElementById("overlapDemoBtn");
-    const threeCellDemoBtn = document.getElementById("threeCellDemoBtn");
     const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
     const returnLiveWeatherBtn = document.getElementById("returnLiveWeatherBtn");
@@ -2349,7 +2341,7 @@
     let activeWeatherFrameKey = null;
     function retainWeatherFrames(key, payload) {
       weatherFrameCache.set(key, payload);
-      while (weatherFrameCache.size > 12) {
+      while (weatherFrameCache.size > 20) {
         const oldest = weatherFrameCache.keys().next().value;
         if (!oldest) break;
         weatherFrameCache.delete(oldest);
@@ -2468,19 +2460,6 @@
       });
       if (typeof syncReturnLiveWeatherButton === "function") {
         syncReturnLiveWeatherButton();
-      }
-      for (const id of [
-        "spaceCoastDemoBtn",
-        "overlapDemoBtn",
-        "threeCellDemoBtn",
-      ]) {
-        const button = document.getElementById(id);
-        if (button) {
-          button.classList.toggle(
-            "hidden",
-            currentWorkspaceMode === "weather"
-          );
-        }
       }
 
       if (currentWorkspaceMode === "weather") {
@@ -5561,6 +5540,9 @@
       stopPlayback();
       syncWeatherModeGate();
       syncReturnLiveWeatherButton();
+      if (stormSelect.value === "live") {
+        stepSummary.textContent = "Loading live Florida weather shading...";
+      }
       liveMetarsByStation = null;
       liveMetarsFetchedAt = 0;
       const activeZone =
@@ -5856,7 +5838,7 @@
       renderEventList();
       renderWeatherOverlays();
       refreshLiveZonesVisuals(stationSelect.value);
-      clearDisplayedWeatherFrames();
+      stepSummary.textContent = "Loading live Florida weather shading...";
       loadStatewideWeather();
     });
 
@@ -5986,172 +5968,6 @@
       }
     });
 
-    spaceCoastDemoBtn.addEventListener("click", () => {
-      aircraftPresetSelect.value = "regional_ctol";
-      syncCustomAircraftForm();
-      updateAircraftResilienceReadout();
-      originSelect.value = "KCOI";
-      destSelect.value = "KLAL";
-      originPoint = { ...WAYPOINT_PRESETS.KCOI, code: "KCOI" };
-      destPoint = { ...WAYPOINT_PRESETS.KLAL, code: "KLAL" };
-      stationSelect.value = "KMLB";
-      stormSelect.value = "hybrid";
-      actionThresholdInput.value = 50;
-      simStepSelect.value = "1";
-
-      weatherEvents = [
-        {
-          id: "WX-SB1",
-          presetKey: "medium",
-          shape: "cone",
-          strengthProfile: "epicenter",
-          radialDecayPerNm: 0.05,
-          useCustomWind: false,
-          lat: 28.2126,
-          lon: -81.0813,
-          headingDeg: 285,
-          speedKt: 16,
-          startMinute: 0,
-          durationMinutes: 35,
-          startRadiusNm: 7,
-          endRadiusNm: 11,
-        },
-      ];
-      eventCounter = 2;
-      syncRouteVisualsAndMetrics();
-      renderEventList();
-      renderWeatherOverlays();
-      refreshLiveZonesVisuals("KMLB");
-      map.setView([28.16, -81.35], 8);
-      form.requestSubmit();
-    });
-
-    overlapDemoBtn.addEventListener("click", () => {
-      aircraftPresetSelect.value = "regional_ctol";
-      syncCustomAircraftForm();
-      updateAircraftResilienceReadout();
-      originSelect.value = "KTPA";
-      destSelect.value = "KMCO";
-      originPoint = { ...WAYPOINT_PRESETS.KTPA, code: "KTPA" };
-      destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
-      stationSelect.value = "KLAL";
-      stormSelect.value = "calm";
-      actionThresholdInput.value = 50;
-      simStepSelect.value = "1";
-
-      // Enlarged epicenter cells overlap; the route encounters a stronger core and a weaker overlap corridor.
-      weatherEvents = [
-        {
-          id: "WX-N",
-          presetKey: "medium",
-          shape: "cylinder",
-          strengthProfile: "epicenter",
-          radialDecayPerNm: 0.09,
-          useCustomWind: false,
-          lat: 28.16,
-          lon: -82.04,
-          headingDeg: 110,
-          speedKt: 8,
-          startMinute: 0,
-          durationMinutes: 35,
-          startRadiusNm: 8.5,
-          endRadiusNm: 8.5,
-        },
-        {
-          id: "WX-S",
-          presetKey: "medium",
-          shape: "cylinder",
-          strengthProfile: "epicenter",
-          radialDecayPerNm: 0.09,
-          useCustomWind: false,
-          lat: 28.18,
-          lon: -81.73,
-          headingDeg: 290,
-          speedKt: 8,
-          startMinute: 0,
-          durationMinutes: 35,
-          startRadiusNm: 8.5,
-          endRadiusNm: 8.5,
-        },
-      ];
-      eventCounter = 3;
-      syncRouteVisualsAndMetrics();
-      renderEventList();
-      renderWeatherOverlays();
-      map.setView([28.2, -81.9], 8);
-      form.requestSubmit();
-    });
-
-    threeCellDemoBtn.addEventListener("click", () => {
-      aircraftPresetSelect.value = "regional_ctol";
-      syncCustomAircraftForm();
-      updateAircraftResilienceReadout();
-      originSelect.value = "KTPA";
-      destSelect.value = "KMCO";
-      originPoint = { ...WAYPOINT_PRESETS.KTPA, code: "KTPA" };
-      destPoint = { ...WAYPOINT_PRESETS.KMCO, code: "KMCO" };
-      stationSelect.value = "KLAL";
-      stormSelect.value = "calm";
-      actionThresholdInput.value = 50;
-      simStepSelect.value = "1";
-
-      weatherEvents = [
-        {
-          id: "WX-SMALL",
-          presetKey: "small",
-          shape: "cylinder",
-          strengthProfile: "uniform",
-          radialDecayPerNm: 0,
-          useCustomWind: false,
-          lat: 28.0,
-          lon: -82.45,
-          headingDeg: 65,
-          speedKt: 4,
-          startMinute: 0,
-          durationMinutes: 30,
-          startRadiusNm: 8,
-          endRadiusNm: 8,
-        },
-        {
-          id: "WX-MEDIUM",
-          presetKey: "medium",
-          shape: "cylinder",
-          strengthProfile: "epicenter",
-          radialDecayPerNm: 0.09,
-          useCustomWind: false,
-          lat: 28.1,
-          lon: -82.2,
-          headingDeg: 110,
-          speedKt: 8,
-          startMinute: 0,
-          durationMinutes: 35,
-          startRadiusNm: 8.5,
-          endRadiusNm: 8.5,
-        },
-        {
-          id: "WX-LARGE",
-          presetKey: "large",
-          shape: "cone",
-          strengthProfile: "epicenter",
-          radialDecayPerNm: 0.07,
-          useCustomWind: false,
-          lat: 28.22,
-          lon: -81.92,
-          headingDeg: 290,
-          speedKt: 10,
-          startMinute: 0,
-          durationMinutes: 40,
-          startRadiusNm: 9,
-          endRadiusNm: 13,
-        },
-      ];
-      eventCounter = 4;
-      syncRouteVisualsAndMetrics();
-      renderEventList();
-      renderWeatherOverlays();
-      map.setView([28.12, -82.1], 8);
-      form.requestSubmit();
-    });
 
     async function loadCannedScenarios() {
       const response = await fetch("/api/canned-scenarios");
