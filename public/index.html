@@ -30,7 +30,7 @@
     body {
       font-family: system-ui, sans-serif;
       max-width: none;
-      margin: 1.5rem auto 2.5rem;
+      margin: 0.75rem auto 2.5rem;
       padding: 0 1rem;
       line-height: 1.45;
       color: var(--ink);
@@ -50,6 +50,23 @@
       box-shadow: 0 8px 22px rgba(18, 59, 98, 0.16);
     }
     .top-banner p { color: #e3f2ff; }
+    .title-notices {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.45rem;
+      max-width: 760px;
+    }
+    .title-notice {
+      display: inline-block;
+      padding: 0.28rem 0.45rem;
+      border: 1px solid rgba(224, 242, 254, 0.7);
+      border-radius: 7px;
+      background: rgba(15, 41, 74, 0.35);
+      color: #f0f9ff;
+      font-size: 0.75rem;
+      line-height: 1.35;
+    }
     .top-banner .pick-row { justify-content: flex-end; }
     #cannedScenarioButtons {
       align-items: center;
@@ -461,8 +478,8 @@
       overflow-x: clip;
     }
     .map-timeline-layout > #map {
-      height: calc(100vh - 235px);
-      min-height: 560px;
+      height: clamp(420px, calc(100vh - 300px), 620px);
+      min-height: 420px;
       margin-top: 0.75rem;
       position: relative;
       top: auto;
@@ -982,6 +999,15 @@
     <div>
       <h1 style="margin-bottom:0.2rem;">Florida AAM Weather Risk Guard</h1>
       <p style="margin-top:0;">Flight-planning, dynamic weather simulation &amp; interactive reroute decision aid for Florida skies.</p>
+      <div class="title-notices">
+        <span class="title-notice" id="telemetryBanner">
+          <strong>Educational simulation only:</strong> Simplified illustrative model; not aircraft operating data or operational flight guidance.
+        </span>
+        <span class="title-notice flight-only">
+          <strong>Scope &amp; Pilot Authority:</strong> Runway, NOTAM, ATC, lighting, and charging/vertiport availability are not modeled.
+        </span>
+        <span class="title-notice">Tip: Hover over controls or weather terms for explanations.</span>
+      </div>
     </div>
     <div class="pick-row">
       <button type="button" id="spaceCoastDemoBtn">Space Coast Demo (KCOI → KLAL)</button>
@@ -991,12 +1017,6 @@
     <div id="cannedScenarioButtons" class="pick-row" aria-label="Calm baseline canned scenarios">
       <span class="consumer-badge">Calm-baseline test scenarios:</span>
     </div>
-  </div>
-  <div class="disclaimer-bar" id="telemetryBanner">
-    <strong>Educational simulation only:</strong> Weather falloff and aircraft performance/reserve values are simplified illustrative models, not aircraft operating data or flight guidance. Do not use for real-world dispatch or flight decisions.
-  </div>
-  <div class="hover-hint" title="Hover over any button, layer, or weather term to see a short explanation.">
-    Tip: Hover over buttons, layers, or flight terms to see how they work.
   </div>
   <div class="workspace-switcher" aria-label="Workspace mode">
     <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (90-Min Forecast)</button>
@@ -1481,13 +1501,9 @@
   <div id="output" class="result-summary flight-only" role="status" aria-live="polite">
     Submit the form to run an assessment.
   </div>
-  <h3 class="flight-only">Preflight FRAT (Auto-Filled)</h3>
+  <h3 class="flight-only">PAVE / Preflight Flight Risk Assessment (FRAT)</h3>
   <div id="fratCard" class="frat-grid flight-only">
     <div class="frat-card">Run an assessment to auto-fill PAVE factors.</div>
-  </div>
-  <div class="disclaimer-bar flight-only">
-    <strong>Scope &amp; Pilot Authority:</strong> Runway length/surface, NOTAMs,
-    ATC clearances, lighting, and charging/vertiport availability are not modeled.
   </div>
   <script
     src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -4447,7 +4463,7 @@
       const rightDrawer = document.createElement("aside");
       rightDrawer.id = "decisionDrawer";
       rightDrawer.className = "side-drawer right-drawer";
-      rightDrawer.setAttribute("aria-label", "Timeline, decisions, and FRAT");
+      rightDrawer.setAttribute("aria-label", "Timeline, decisions, and PAVE/FRAT assessment");
       rightDrawer.innerHTML =
         `<div class="drawer-header"><strong>Timeline, Decisions &amp; FRAT</strong><button type="button" id="closeDecisionDrawer" aria-label="Close timeline drawer">×</button></div><div class="drawer-content" id="rightDrawerContent"></div>`;
       const leftTab = document.createElement("button");
@@ -4569,13 +4585,6 @@
         document.getElementById("layerControlsPanel");
       if (weatherBuilderPanel) leftContent.append(weatherBuilderPanel);
       if (timelinePanel) rightContent.append(timelinePanel);
-      for (const id of [
-        "output",
-        "fratCard",
-      ]) {
-        const element = document.getElementById(id);
-        if (element) rightContent.append(element);
-      }
       if (layerControls && stage) {
         stage.append(layerControls);
         layerControls.classList.add("compact-map-layers");
@@ -5832,6 +5841,12 @@
       stormSelect.value = "live";
       weatherEvents = [];
       selectedWeatherEventId = null;
+      cancelPendingAssessment();
+      lastAssessment = null;
+      output.textContent = "Live weather selected. Run the assessment again.";
+      briefingBtn.disabled = true;
+      briefingOutput.textContent = "Assess a route before generating a briefing.";
+      renderPreflightAndManeuverCards();
       syncWeatherModeGate();
       syncReturnLiveWeatherButton();
       liveMetarsByStation = null;
@@ -8395,6 +8410,8 @@
 
       const normalized = String(text || "No briefing returned.")
         .replace(/\r/g, "")
+        .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+        .replace(/^\s*\*\*(.+?)\*\*\s*:?\s*$/gm, "$1")
         .trim();
       let list = null;
       const lines = normalized.split("\n");
@@ -8416,7 +8433,7 @@
           continue;
         }
         list = null;
-        const heading = /^(Preflight FRAT|Maneuver Classification|Key Decision|Summary|Recommendation):?\s*(.*)$/i.exec(line);
+        const heading = /^(Flight Risk Assessment Summary|Preflight FRAT|Maneuver Classification|Key Decision|Summary|Recommendation):?\s*(.*)$/i.exec(line);
         if (heading) {
           const h = document.createElement("h3");
           h.textContent = heading[1];

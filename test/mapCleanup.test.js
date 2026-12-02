@@ -141,6 +141,19 @@ test("live weather reset control and timeline status avoid stale positioning tex
   assert.doesNotMatch(html, /time points below/);
 });
 
+test("public UI keeps compact title notices and populatable assessment cards", () => {
+  assert.match(html, /class="title-notices"/);
+  assert.match(html, /PAVE \/ Preflight Flight Risk Assessment \(FRAT\)/);
+  assert.match(html, /id="output"/);
+  assert.match(html, /id="fratCard"/);
+  assert.doesNotMatch(html, /Preflight FRAT \(Auto-Filled\)/);
+});
+
+test("briefing formatter strips Markdown headings and renders the assessment title", () => {
+  assert.ok(html.includes('.replace(/^\\s{0,3}#{1,6}\\s*/gm, "")'));
+  assert.match(html, /Flight Risk Assessment Summary/);
+});
+
 test("full reset and canvas clear remove flight graphics without losing setup", () => {
   for (const action of ["reset", "clear"]) {
     const { context, handlers } = setup();

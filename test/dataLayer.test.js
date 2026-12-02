@@ -213,7 +213,7 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes("overflow-x: clip"));
   assert.equal(html.includes('id="quickStatusPill"'), false);
   assert.ok(html.includes("legendToggleBtn"));
-  assert.ok(html.includes("Hover over buttons"));
+  assert.ok(html.includes("Hover over controls"));
   assert.ok(html.includes("scrollWheelZoom: false"));
   assert.ok(html.includes("getBoundingClientRect()"));
   assert.ok(html.includes("T+90m"));
