@@ -1719,7 +1719,7 @@ export async function fetchLiveMetars(stations = Object.keys(FLORIDA_STATIONS)) 
 
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Florida-AAM-Weather-Guard/1.0 (hackathon-demo)",
+      "User-Agent": "Florida-AAM-Weather-Guard/1.0",
     },
   });
 

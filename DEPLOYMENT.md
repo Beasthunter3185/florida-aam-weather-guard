@@ -89,10 +89,13 @@ or custom weather cells. Weather layers and the planned route remain visible
 according to the selected mode and layer controls. Gemini only summarizes the
 resulting assessment.
 
-The live-weather controller caches the complete T+0 through T+90 frame
-window per aircraft/altitude/scenario signature. Playback swaps among ready
-frames locally and waits on an uncached signature without clearing the current
-map. Marker summaries remain hover-only; click opens the detailed map panel,
+The live-weather controller caches T+0 through T+90 frame windows per
+aircraft/altitude/scenario signature, with server-side weather-state reuse.
+The browser preserves cached signatures for quick aircraft, altitude, and mode
+changes. The default statewide shading grid is coarse (`0.18` degrees) to reduce
+loading work; route and assessment calculations remain separate. Playback swaps
+among ready frames locally and waits on an uncached signature without clearing
+the current map. Marker summaries remain hover-only; click opens the detailed map panel,
 which closes from its × control, Escape, or an outside click. The compact
 aircraft and cruise-altitude switcher remains sticky for flight and weather
 workflows.

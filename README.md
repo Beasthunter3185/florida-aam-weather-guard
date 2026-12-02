@@ -12,6 +12,8 @@ pilots, general-aviation pilots, instructors, and future AAM operators.
 - Combines AviationWeather METAR, TAF, PIREP, SIGMET, and G-AIRMET data.
 - Applies deterministic aircraft limits, altitude relevance, battery/fuel
   reserve, airport availability, and vertical-clearance rules.
+- Uses a collapsible setup panel and cached coarse statewide shading to keep
+  aircraft, altitude, and mode changes responsive.
 - Optimizes and compares direct, low-risk corridor, skirt, hold, return, and
   divert candidates.
 - Tracks repeated advisory snapshots to estimate motion, growth, confidence,
@@ -164,7 +166,7 @@ For MRMS/GRIB2 setup and the expected decoded GeoJSON schema, see
 1. Open a canned **Moderate** scenario.
 2. Select aircraft and cruise altitude.
 3. Run **Assess Risk**.
-4. Inspect the current/corridor, peak/lookahead, and FRAT scopes.
+4. Inspect the current/corridor, peak/lookahead, and PAVE/FRAT scopes.
 5. Compare feasible route choices with collapsed infeasible options.
 6. Advance T+0–T+90.
 7. Inspect predicted/observed/advisory source labels and altitude relevance.

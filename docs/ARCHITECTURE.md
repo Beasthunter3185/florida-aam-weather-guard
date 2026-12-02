@@ -45,7 +45,7 @@ server.js /api/briefing
 - **Statewide T+90 interpolation:** `engine/statewideGrid.js` and
   `engine/statewideTimeline.js`
 - **Data acquisition and cache:** `services/weatherIngestion.js`
-- **FRAT and five-bucket classification:** `engine/fratAutoFill.js` and
+- **PAVE/FRAT and five-bucket classification:** `engine/fratAutoFill.js` and
   `engine/holdingAndManeuvers.js`
 - **AI endpoint and compact payload:** `server.js`, beginning at
   `/api/briefing`; look for `compactBriefingAssessment` and
