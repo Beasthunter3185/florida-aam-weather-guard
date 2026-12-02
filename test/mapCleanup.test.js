@@ -133,6 +133,14 @@ function assertClean(context) {
   assert.equal(context.decisionEventHistory.length, 0);
 }
 
+test("live weather reset control and timeline status avoid stale positioning text", () => {
+  assert.match(html, /id="returnLiveWeatherBtn"/);
+  assert.match(html, /Return to Live Weather/);
+  assert.match(html, /weatherEvents = \[\]/);
+  assert.match(html, /Interactive timeline ready with \$\{timelineCount\} time points\./);
+  assert.doesNotMatch(html, /time points below/);
+});
+
 test("full reset and canvas clear remove flight graphics without losing setup", () => {
   for (const action of ["reset", "clear"]) {
     const { context, handlers } = setup();

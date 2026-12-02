@@ -1001,6 +1001,9 @@
   <div class="workspace-switcher" aria-label="Workspace mode">
     <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (90-Min Forecast)</button>
     <button type="button" id="flightModeBtn">Flight &amp; FRAT Decision Aid</button>
+    <button type="button" id="returnLiveWeatherBtn" class="hidden">
+      Return to Live Weather
+    </button>
     <label style="margin:0; min-width:260px;">
       Aircraft &amp; Rating Profile
       <select id="aircraftRatingProfile">
@@ -1554,6 +1557,7 @@
     const threeCellDemoBtn = document.getElementById("threeCellDemoBtn");
     const telemetryBanner = document.getElementById("telemetryBanner");
     const stormSelect = document.getElementById("storm_preset");
+    const returnLiveWeatherBtn = document.getElementById("returnLiveWeatherBtn");
     const LIVE_METAR_CACHE_TTL_MS = 5 * 60 * 1000;
     const GRID_SPACING_DEG = 0.09;
     const actionThresholdInput = document.getElementById("action_threshold");
@@ -2446,6 +2450,9 @@
           currentWorkspaceMode === "weather"
         );
       });
+      if (typeof syncReturnLiveWeatherButton === "function") {
+        syncReturnLiveWeatherButton();
+      }
       for (const id of [
         "spaceCoastDemoBtn",
         "overlapDemoBtn",
@@ -5544,6 +5551,7 @@
     stormSelect.addEventListener("change", () => {
       stopPlayback();
       syncWeatherModeGate();
+      syncReturnLiveWeatherButton();
       liveMetarsByStation = null;
       liveMetarsFetchedAt = 0;
       const activeZone =
@@ -5814,6 +5822,29 @@
       return stormSelect.value !== "live";
     }
 
+    function syncReturnLiveWeatherButton() {
+      const isLive = stormSelect.value === "live";
+      returnLiveWeatherBtn.classList.toggle("hidden", isLive);
+      returnLiveWeatherBtn.disabled = isLive;
+    }
+
+    returnLiveWeatherBtn.addEventListener("click", () => {
+      stormSelect.value = "live";
+      weatherEvents = [];
+      selectedWeatherEventId = null;
+      syncWeatherModeGate();
+      syncReturnLiveWeatherButton();
+      liveMetarsByStation = null;
+      liveMetarsFetchedAt = 0;
+      setWorkspaceMode("weather");
+      syncRouteVisualsAndMetrics();
+      renderEventList();
+      renderWeatherOverlays();
+      refreshLiveZonesVisuals(stationSelect.value);
+      clearDisplayedWeatherFrames();
+      loadStatewideWeather();
+    });
+
     function setWeatherEditMode(enabled) {
       editingWeatherCells = Boolean(enabled) && customWeatherEditingAllowed();
       if (editingWeatherCells) {
@@ -5841,6 +5872,7 @@
 
     function syncWeatherModeGate() {
       const allowed = customWeatherEditingAllowed();
+      syncReturnLiveWeatherButton();
       weatherBuilderBody.querySelectorAll("input, select, button").forEach((control) => {
         control.disabled = !allowed;
       });
@@ -8100,7 +8132,7 @@
                 .join("; ") || "all required feeds nominal"}`
             : "Data quality: nominal",
           timelineCount
-            ? `Interactive timeline ready with ${timelineCount} time points below.`
+            ? `Interactive timeline ready with ${timelineCount} time points.`
             : "",
         ]
           .filter(Boolean)
