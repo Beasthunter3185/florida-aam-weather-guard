@@ -165,6 +165,29 @@
     .workspace-switcher button.active-mode:hover {
       background: #1e40af;
     }
+    #setupControlsPanel {
+      max-height: 900px;
+      overflow: hidden;
+      opacity: 1;
+      transition:
+        max-height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 180ms ease,
+        margin 260ms ease;
+    }
+    body.setup-collapsed #setupControlsPanel {
+      max-height: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    body.setup-collapsed .map-timeline-layout > #map {
+      height: clamp(520px, calc(100vh - 150px), 760px);
+    }
+    .map-timeline-layout > #map {
+      transition: height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    body.workspace-weather #toggleSetupControlsBtn {
+      display: none;
+    }
     button:disabled {
       cursor: not-allowed;
       opacity: 0.58;
@@ -1016,6 +1039,9 @@
   <div class="workspace-switcher" aria-label="Workspace mode">
     <button type="button" id="weatherModeBtn" class="active-mode">Florida Weather (90-Min Forecast)</button>
     <button type="button" id="flightModeBtn">Flight &amp; FRAT Decision Aid</button>
+    <button type="button" id="toggleSetupControlsBtn" aria-expanded="true" aria-controls="setupControlsPanel">
+      Hide Setup Controls
+    </button>
     <button type="button" id="returnLiveWeatherBtn" class="hidden">
       Return to Live Weather
     </button>
@@ -1068,6 +1094,7 @@
   </div>
 
   <form id="assessForm" autocomplete="off">
+    <div id="setupControlsPanel">
     <div class="grid-3 flight-only" id="routeSettingsGrid">
       <label>
         Simulation / Live Mode
@@ -1200,6 +1227,8 @@
           </label>
         </div>
       </div>
+    </div>
+
     </div>
 
     <div class="panel" id="weatherBuilderPanel">
@@ -1768,6 +1797,18 @@
       );
     });
     const flightModeBtn = document.getElementById("flightModeBtn");
+    const toggleSetupControlsBtn = document.getElementById("toggleSetupControlsBtn");
+    const setupControlsPanel = document.getElementById("setupControlsPanel");
+    toggleSetupControlsBtn.addEventListener("click", () => {
+      const collapsed = document.body.classList.toggle("setup-collapsed");
+      toggleSetupControlsBtn.textContent =
+        collapsed ? "Show Setup Controls" : "Hide Setup Controls";
+      toggleSetupControlsBtn.setAttribute(
+        "aria-expanded",
+        collapsed ? "false" : "true"
+      );
+      window.updateMapAnchors?.();
+    });
     const timelinePanelTitle =
       document.getElementById("timelinePanelTitle");
     const timelinePlaybackHint =

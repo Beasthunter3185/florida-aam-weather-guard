@@ -162,6 +162,14 @@ test("legacy demo buttons are removed and live frame reuse is enabled", () => {
   assert.match(html, /while \(weatherFrameCache\.size > 20\)/);
 });
 
+test("flight setup controls collapse with a shared map viewport control", () => {
+  assert.match(html, /id="setupControlsPanel"/);
+  assert.match(html, /id="toggleSetupControlsBtn"/);
+  assert.match(html, /body\.setup-collapsed #setupControlsPanel/);
+  assert.match(html, /body\.setup-collapsed \.map-timeline-layout > #map/);
+  assert.match(html, /body\.workspace-weather #toggleSetupControlsBtn/);
+});
+
 test("full reset and canvas clear remove flight graphics without losing setup", () => {
   for (const action of ["reset", "clear"]) {
     const { context, handlers } = setup();
