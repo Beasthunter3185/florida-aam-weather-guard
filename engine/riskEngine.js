@@ -3949,6 +3949,28 @@ export function computeSegmentRisk({
 
   score = Math.min(score, 100);
 
+  const lowAltitudeAssessment = evaluateLowAltitudeBand({
+    aircraft,
+    cruiseAltitudeFt: cruiseAlt,
+    visibilitySm: visSm,
+    ceilingFt,
+    gustKt: gustSpd,
+    crosswindKt,
+    convective:
+      wx.includes("TS") ||
+      wx.includes("SQ") ||
+      wx.includes("GR"),
+    hazardPenalty: 0,
+  });
+  if (lowAltitudeAssessment.score > score) {
+    score = lowAltitudeAssessment.score;
+    triggers.push(
+      ...lowAltitudeAssessment.triggers.map(
+        (trigger) => `LOW_ALTITUDE_MODEL_${trigger}`
+      )
+    );
+  }
+
   const threeDimensional = evaluate3DLookahead({
     aircraft,
     cruiseAltitudeFt,

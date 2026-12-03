@@ -6938,6 +6938,36 @@
       const options = Array.isArray(entry.risk.pilot_options)
         ? entry.risk.pilot_options
         : [];
+      const decisionRiskScope = (() => {
+        const currentScore = Number(entry.risk?.score);
+        const lookaheadPeak = Number(
+          entry.risk?.forecast_peak_hazard_index
+        );
+        const normalizedCurrent = Number.isFinite(currentScore)
+          ? Math.max(0, Math.min(100, currentScore))
+          : 0;
+        const normalizedLookahead = Number.isFinite(lookaheadPeak)
+          ? Math.max(0, Math.min(100, lookaheadPeak))
+          : null;
+        const decisionPeak = Math.max(
+          normalizedCurrent,
+          normalizedLookahead ?? 0
+        );
+        const status =
+          decisionPeak <= 30
+            ? "GO"
+            : decisionPeak <= 60
+              ? "CAUTION"
+              : decisionPeak <= 80
+                ? "REROUTE / DIVERT"
+                : "NO-GO / HOLD";
+        return {
+          currentScore: normalizedCurrent,
+          lookaheadPeak: normalizedLookahead,
+          decisionPeak,
+          status,
+        };
+      })();
       const preemptiveSkirtAvailable =
         entry.risk?.preemptive_skirt_available === true &&
         options.some(
@@ -7162,16 +7192,16 @@
       } else {
         const heading = isPrompt
           ? promptReason === "event-entry"
-            ? `Weather Cell Entry at T+${entry.time_minute}m — ${eventEntryEventIds.join(" + ")}`
+            ? `Weather Cell Entry at T+${entry.time_minute}m — ${eventEntryEventIds.join(" + ")} · Current ${decisionRiskScope.currentScore}/100 · Decision peak ${decisionRiskScope.decisionPeak}/100 (${decisionRiskScope.status})`
             : promptReason === "preemptive-hazard"
-            ? `Pre-emptive Skirt Opportunity at T+${entry.time_minute}m — Forecast peak ${entry.risk.forecast_peak_hazard_index}/100`
+            ? `Pre-emptive Skirt Opportunity at T+${entry.time_minute}m — Current ${decisionRiskScope.currentScore}/100 · Route lookahead peak ${decisionRiskScope.lookaheadPeak}/100 (${decisionRiskScope.status})`
             : `Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})`
           : `Available Pilot Options — Current corridor risk ${
-              entry.risk.score
-            }/100 (${entry.risk.status})${
-              entry.risk.forecast_peak_hazard_index == null
+              decisionRiskScope.currentScore
+            }/100${
+              decisionRiskScope.lookaheadPeak == null
                 ? ""
-                : ` · Route lookahead peak ${entry.risk.forecast_peak_hazard_index}/100`
+                : ` · Route lookahead peak ${decisionRiskScope.lookaheadPeak}/100 (${decisionRiskScope.status})`
             }`;
         const promptAction = isPrompt && promptReason === "event-entry"
           ? `The aircraft has entered modeled weather cell${eventEntryEventIds.length > 1 ? "s" : ""} ${eventEntryEventIds.join(" + ")}. Choose to continue if modeled risk stays below threshold, take a preemptive route, exit, skirt, hold, or divert. The entry prompt is independent of the current risk score. Model only—not flight guidance.`
@@ -7188,6 +7218,13 @@
             <strong>${heading}</strong>
             <span class="hint"> · Source: ${entry.weather_source}</span>
             <div class="hint" style="margin-top:0.2rem;">${promptAction}</div>
+            ${
+              decisionRiskScope.lookaheadPeak !== null &&
+              decisionRiskScope.lookaheadPeak >
+                decisionRiskScope.currentScore
+                ? `<div class="hint" style="margin-top:0.2rem;"><strong>Scope note:</strong> red/orange map cells may be ahead of the aircraft. The current-position score remains ${decisionRiskScope.currentScore}/100; the route lookahead peak is ${decisionRiskScope.lookaheadPeak}/100.</div>`
+                : ""
+            }
           </div>
           <div style="margin-top:0.5rem;">${buttonsHtml}</div>
         `;

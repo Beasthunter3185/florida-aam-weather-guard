@@ -13,6 +13,7 @@ import {
 import { fetchWeatherSnapshot } from "./services/weatherIngestion.js";
 import {
   buildForecastFrames,
+  hazardZoneToWeatherEvent,
   inferLiveHazardZones,
   mergeActiveHazards,
 } from "./engine/cloudAndHazardLayers.js";
@@ -632,42 +633,10 @@ app.post("/api/assess", async (req, res) => {
         safeCruiseAltitudeFt
       );
       const assessmentTime = Date.now();
-      const inferredEvents = inferredHazardZones.filter(
-        (zone) => zone.appliesAtAltitude !== false
-      ).map((zone) => {
-        const validFrom = Date.parse(zone.validFrom);
-        const validTo = Date.parse(zone.validTo);
-        const startMinute = Number.isFinite(validFrom)
-          ? Math.max(0, Math.ceil((validFrom - assessmentTime) / 60000))
-          : 0;
-        const durationMinutes = Number.isFinite(validTo)
-          ? Math.max(5, Math.floor((validTo - assessmentTime) / 60000) - startMinute)
-          : 60;
-        return {
-          id: zone.id,
-          presetKey:
-            zone.hazardType.includes("convective") ||
-            zone.hazardType.includes("turbulence")
-              ? "medium"
-              : "small",
-          shape: "cylinder",
-          strengthProfile: "uniform",
-          lat: zone.lat,
-          lon: zone.lon,
-          headingDeg: zone.headingDeg ?? 0,
-          speedKt: zone.speedKt ?? 0,
-          startMinute,
-          startRadiusNm: zone.radiusNm,
-          endRadiusNm: zone.radiusNm,
-          durationMinutes,
-          radialDecayPerNm: 0,
-          origin: "inferred-live",
-          sourceReportIds: zone.sources,
-          growthRateNmPerHour: zone.growthRateNmPerHour ?? 0,
-          motionConfidence: zone.motionConfidence ?? 0,
-          motionStatus: zone.motionStatus || "single snapshot",
-        };
-      });
+      const inferredEvents = inferredHazardZones
+        .filter((zone) => zone.appliesAtAltitude !== false)
+        .map((zone) => hazardZoneToWeatherEvent(zone, assessmentTime))
+        .filter(Boolean);
       effectiveWeatherEvents = [
         ...effectiveWeatherEvents,
         ...inferredEvents,

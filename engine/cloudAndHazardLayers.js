@@ -422,6 +422,10 @@ export function inferLiveHazardZones({
       lon: airport.lon,
       radiusNm: 12,
       ceilingFt: metar.weather?.ceiling_ft ?? null,
+      visibilitySm: metar.weather?.visib ?? null,
+      windKt: metar.weather?.wspd ?? null,
+      gustKt: metar.weather?.wgst ?? null,
+      windDirectionDeg: metar.weather?.wdir ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["metar"],
       reportedAt: metar.observedAt || metar.observedIso || null,
@@ -486,6 +490,18 @@ export function inferLiveHazardZones({
       ceilingFt: activePeriods.find((period) =>
         typeof period.ceilingFt === "number"
       )?.ceilingFt ?? null,
+      visibilitySm: activePeriods.find((period) =>
+        typeof period.visibilitySm === "number"
+      )?.visibilitySm ?? null,
+      windKt: activePeriods.find((period) =>
+        typeof period.windKt === "number"
+      )?.windKt ?? null,
+      gustKt: activePeriods.find((period) =>
+        typeof period.gustKt === "number"
+      )?.gustKt ?? null,
+      windDirectionDeg: activePeriods.find((period) =>
+        typeof period.windDirectionDeg === "number"
+      )?.windDirectionDeg ?? null,
       sources: [stationId, ...cues],
       sourceProducts: ["taf"],
       reportedAt: taf.issuedAt || null,
@@ -548,6 +564,67 @@ export function inferLiveHazardZones({
     }
   }
   return Array.from(unique.values());
+}
+
+export function hazardZoneToWeatherEvent(
+  zone,
+  assessmentTime = Date.now()
+) {
+  if (!zone) return null;
+  const validFrom = Date.parse(zone.validFrom);
+  const validTo = Date.parse(zone.validTo);
+  const startMinute = Number.isFinite(validFrom)
+    ? Math.max(0, Math.ceil((validFrom - assessmentTime) / 60000))
+    : 0;
+  const durationMinutes = Number.isFinite(validTo)
+    ? Math.max(
+        5,
+        Math.floor((validTo - assessmentTime) / 60000) - startMinute
+      )
+    : 60;
+  const hazardType = String(zone.hazardType || "").toLowerCase();
+  const convective =
+    hazardType.includes("convective") ||
+    hazardType.includes("turbulence");
+  const hasWind =
+    Number.isFinite(Number(zone.windKt)) ||
+    Number.isFinite(Number(zone.gustKt));
+  return {
+    id: zone.id,
+    presetKey: convective ? "medium" : "small",
+    shape: "cylinder",
+    strengthProfile: "uniform",
+    lat: zone.lat,
+    lon: zone.lon,
+    headingDeg: zone.headingDeg ?? 0,
+    speedKt: zone.speedKt ?? 0,
+    startMinute,
+    startRadiusNm: zone.radiusNm,
+    endRadiusNm: zone.radiusNm,
+    durationMinutes,
+    radialDecayPerNm: 0,
+    minAltFt: zone.minAltFt ?? 0,
+    maxAltFt: zone.maxAltFt ?? 45000,
+    useCustomWind: hasWind,
+    ...(hasWind
+      ? {
+          windKt: Number(zone.windKt) || 0,
+          gustKt: Number(zone.gustKt ?? zone.windKt) || 0,
+        }
+      : {}),
+    ...(Number.isFinite(Number(zone.visibilitySm))
+      ? { visib: Number(zone.visibilitySm) }
+      : {}),
+    ...(Number.isFinite(Number(zone.ceilingFt))
+      ? { ceiling_ft: Number(zone.ceilingFt) }
+      : {}),
+    wxString: convective ? "VCTS" : "",
+    origin: "inferred-live",
+    sourceReportIds: zone.sources,
+    growthRateNmPerHour: zone.growthRateNmPerHour ?? 0,
+    motionConfidence: zone.motionConfidence ?? 0,
+    motionStatus: zone.motionStatus || "single snapshot",
+  };
 }
 
 export function normalizeHazardFeature(feature, product) {

@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { FLORIDA_AIRPORTS } from "../data/floridaAirports.js";
 import {
   buildForecastFrames,
+  hazardZoneToWeatherEvent,
   inferLiveHazardZones,
   normalizeHazardFeature,
   mergeActiveHazards,
@@ -166,6 +167,8 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes('autocomplete="off"'));
   assert.ok(html.includes("Route lookahead average exposure"));
   assert.ok(html.includes("Current corridor risk"));
+  assert.ok(html.includes("Route lookahead peak"));
+  assert.ok(html.includes("Scope note:</strong> red/orange map cells may be ahead of the aircraft"));
   assert.ok(html.includes("resolveDecisionPromptPause"));
   assert.ok(html.includes('id="closeMapDetailBtn"'));
   assert.ok(html.includes("seekStatewideMinute"));
@@ -778,11 +781,59 @@ test("live feed cues infer METAR and TAF hazard zones with inferred-live provena
   const tafZone = zones.find((zone) => zone.sourceProducts.includes("taf"));
   assert.equal(metarZone.observedAt, new Date(now).toISOString());
   assert.equal(tafZone.issuedAt, new Date(now - 10 * 60000).toISOString());
+  assert.equal(metarZone.visibilitySm, 2);
+  assert.equal(metarZone.ceilingFt, 800);
+  assert.equal(metarZone.windKt, 25);
+  assert.equal(metarZone.gustKt, 40);
+  const metarEvent = hazardZoneToWeatherEvent(metarZone, now);
+  assert.equal(metarEvent.visib, 2);
+  assert.equal(metarEvent.ceiling_ft, 800);
+  assert.equal(metarEvent.windKt, 25);
+  assert.equal(metarEvent.gustKt, 40);
+  assert.equal(metarEvent.useCustomWind, true);
+  assert.equal(metarEvent.maxAltFt, 45000);
   const stale = inferLiveHazardZones({
     metars: [{ ...metars[0], observedAt: new Date(now - 76 * 60000).toISOString() }],
     now,
   });
   assert.equal(stale.some((zone) => zone.sourceProducts.includes("metar")), false);
+});
+
+test("route current risk uses the same low-altitude weather floor as grid cells", () => {
+  const aircraft = AIRCRAFT_PRESETS.regional_ctol;
+  const weather = {
+    wspd: 4,
+    wgst: 5,
+    wdir: 90,
+    visib: 0.75,
+    ceiling_ft: 200,
+    wxString: "",
+  };
+  const routeRisk = computeSegmentRisk({
+    aircraft,
+    weather,
+    routeDistanceNm: 46,
+    flownDistanceNm: 0,
+    flightHeadingDeg: 55,
+    cruiseAltitudeFt: 1000,
+    dataAgeMinutes: 1,
+  });
+  const gridRisk = evaluateLowAltitudeBand({
+    aircraft,
+    cruiseAltitudeFt: 1000,
+    visibilitySm: weather.visib,
+    ceilingFt: weather.ceiling_ft,
+    gustKt: weather.wgst,
+    crosswindKt: 3,
+  });
+
+  assert.equal(gridRisk.score, 100);
+  assert.equal(routeRisk.score, gridRisk.score);
+  assert.ok(
+    routeRisk.triggers.some(
+      (trigger) => trigger.startsWith("LOW_ALTITUDE_MODEL_")
+    )
+  );
 });
 
 test("advisory polygons normalize with source IDs for inferred-live hazard provenance", () => {
