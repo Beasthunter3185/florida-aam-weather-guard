@@ -354,6 +354,18 @@ export function evaluatePlaybackPrompt({
   };
 }
 
+export function resolveDecisionPromptPause({
+  shouldPrompt = false,
+  pauseEnabled = false,
+  fromPlayback = false,
+} = {}) {
+  const pause = Boolean(shouldPrompt && pauseEnabled);
+  return {
+    pause,
+    stopPlayback: Boolean(pause && fromPlayback),
+  };
+}
+
 export function evaluateAltitudeWeatherRisk({
   aircraft = {},
   cruiseAltitudeFt = 1500,

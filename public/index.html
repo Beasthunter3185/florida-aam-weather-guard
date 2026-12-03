@@ -1551,6 +1551,7 @@
       classifyModeledCellTiming,
       evaluateAltitudeWeatherRisk,
       evaluatePlaybackPrompt,
+      resolveDecisionPromptPause,
       verticalClearanceFt,
     } from "/engine/weatherState.js";
     const WAYPOINT_PRESETS = {
@@ -7049,9 +7050,16 @@
           renderDecisionEventLog();
         }
         if (pendingPrompt?.triggerKey !== stateTriggerKey) {
-          if (fromPlayback && pauseOnDecisionCheck.checked) {
+          const pauseState = resolveDecisionPromptPause({
+            shouldPrompt: true,
+            pauseEnabled: pauseOnDecisionCheck.checked,
+            fromPlayback,
+          });
+          if (pauseState.stopPlayback) {
             stopPlayback();
-            pausedForPrompt = true;
+          }
+          if (pauseState.pause) {
+            pausedForPrompt = pauseState.pause;
           }
           pendingPrompt = {
             triggerKey: stateTriggerKey,
@@ -7112,7 +7120,7 @@
                       ? "Explicit Risk Override"
                       : "Not Feasible"
                   }</span>
-                  <div class="hint">Average risk <strong>${Number.isFinite(Number(opt.expected_average_risk)) ? Number(opt.expected_average_risk) : "—"}/100</strong> · Peak <strong>${Number.isFinite(Number(opt.expected_peak_risk)) ? Number(opt.expected_peak_risk) : "—"}/100</strong> · Margin below threshold <strong>${Number.isFinite(Number(opt.risk_margin_below_threshold)) ? Number(opt.risk_margin_below_threshold) : "—"}</strong></div>
+                  <div class="hint">Route lookahead average exposure <strong>${Number.isFinite(Number(opt.expected_average_risk)) ? Number(opt.expected_average_risk) : "—"}/100</strong> · Route lookahead peak <strong>${Number.isFinite(Number(opt.expected_peak_risk)) ? Number(opt.expected_peak_risk) : "—"}/100</strong> · Margin below threshold <strong>${Number.isFinite(Number(opt.risk_margin_below_threshold)) ? Number(opt.risk_margin_below_threshold) : "—"}</strong></div>
                   <div class="hint" style="margin-top:0.2rem;">${opt.detail || ""}</div>
                 </div>
                 <button
@@ -7158,7 +7166,13 @@
             : promptReason === "preemptive-hazard"
             ? `Pre-emptive Skirt Opportunity at T+${entry.time_minute}m — Forecast peak ${entry.risk.forecast_peak_hazard_index}/100`
             : `Decision Prompt at T+${entry.time_minute}m — Risk ${entry.risk.score}/100 (${entry.risk.status})`
-          : `Available Pilot Options — Risk ${entry.risk.score}/100 (${entry.risk.status})`;
+          : `Available Pilot Options — Current corridor risk ${
+              entry.risk.score
+            }/100 (${entry.risk.status})${
+              entry.risk.forecast_peak_hazard_index == null
+                ? ""
+                : ` · Route lookahead peak ${entry.risk.forecast_peak_hazard_index}/100`
+            }`;
         const promptAction = isPrompt && promptReason === "event-entry"
           ? `The aircraft has entered modeled weather cell${eventEntryEventIds.length > 1 ? "s" : ""} ${eventEntryEventIds.join(" + ")}. Choose to continue if modeled risk stays below threshold, take a preemptive route, exit, skirt, hold, or divert. The entry prompt is independent of the current risk score. Model only—not flight guidance.`
           : isPrompt && promptReason === "preemptive-hazard"
@@ -8180,11 +8194,22 @@
       const riskTimeline = Array.isArray(assessment.simulation?.timeline)
         ? assessment.simulation.timeline
         : [];
-      const riskScores = riskTimeline
-        .map((entry) => Number(entry?.risk?.score))
+      const wholeFlightRiskScores = riskTimeline
+        .map((entry) =>
+          Math.max(
+            0,
+            Number(entry?.risk?.score) || 0,
+            Number(entry?.risk?.forecast_peak_hazard_index) || 0
+          )
+        )
         .filter(Number.isFinite);
       const peakEntry = riskTimeline.find(
-        (entry) => Number(entry?.risk?.score) === Math.max(0, ...riskScores)
+        (entry) =>
+          Math.max(
+            0,
+            Number(entry?.risk?.score) || 0,
+            Number(entry?.risk?.forecast_peak_hazard_index) || 0
+          ) === Math.max(0, ...wholeFlightRiskScores)
       );
       const wholeFlightHazards = [...new Set(
         riskTimeline.flatMap((entry) => [
@@ -8211,13 +8236,15 @@
           cruise_altitude_ft:
             Number(cruiseAltitudeProfile.value) || 1500,
           average_risk:
-            riskScores.length
+            wholeFlightRiskScores.length
               ? Number(
-                  (riskScores.reduce((sum, value) => sum + value, 0) /
-                    riskScores.length).toFixed(1)
+                  (wholeFlightRiskScores.reduce((sum, value) => sum + value, 0) /
+                    wholeFlightRiskScores.length).toFixed(1)
                 )
               : null,
-          peak_risk: riskScores.length ? Math.max(...riskScores) : null,
+          peak_risk: wholeFlightRiskScores.length
+            ? Math.max(...wholeFlightRiskScores)
+            : null,
           peak_minute: peakEntry?.time_minute ?? null,
           main_hazards: wholeFlightHazards.slice(0, 6),
           active_maneuver: activeManeuverPlan?.title || null,
@@ -8230,8 +8257,10 @@
         scoped_risk: {
           current_corridor_risk: risk.score,
           current_corridor_status: risk.status,
-          statewide_peak_risk:
-            riskScores.length ? Math.max(...riskScores) : null,
+          whole_flight_peak_risk:
+            wholeFlightRiskScores.length
+              ? Math.max(...wholeFlightRiskScores)
+              : null,
           frat_score: assessment.preflight_frats?.overall_score ?? null,
           frat_status: assessment.preflight_frats?.status ?? null,
         },

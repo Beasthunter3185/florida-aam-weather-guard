@@ -25,6 +25,22 @@ test("missing live weather auto-fill produces a HOLD FRAT card", () => {
   assert.equal(frat.data_caveats.pirepAbsenceIsClearAirEvidence, false);
 });
 
+test("explicit modeled weather is scored instead of treated as missing live data", () => {
+  const frat = buildPreflightFRAT({
+    aircraft: AIRCRAFT_PRESETS.evtol_joby,
+    origin: FLORIDA_AIRPORTS.KLAL,
+    destination: FLORIDA_AIRPORTS.KMCO,
+    alternate: FLORIDA_AIRPORTS.KMLB,
+    liveMode: false,
+    dataMode: "modeled",
+  });
+
+  assert.equal(frat.data_mode, "modeled");
+  assert.notEqual(frat.status, "HOLD");
+  assert.equal(frat.safe_to_continue, true);
+  assert.equal(frat.PAVE.Environment.status, "SAFE");
+});
+
 test("fresh observations and viable alternate can produce a safe FRAT", () => {
   const now = Date.now();
   const frat = buildPreflightFRAT({
@@ -91,6 +107,31 @@ test("fresh observations and viable alternate can produce a safe FRAT", () => {
   assert.equal(frat.status, "SAFE");
   assert.equal(frat.safe_to_continue, true);
   assert.equal(frat.PAVE.Environment.status, "SAFE");
+});
+
+test("FRAT normalizes four categories to 100 and preserves hard-stop HOLD", () => {
+  const frat = buildPreflightFRAT({
+    aircraft: AIRCRAFT_PRESETS.evtol_joby,
+    origin: FLORIDA_AIRPORTS.KLAL,
+    destination: FLORIDA_AIRPORTS.KMCO,
+    alternate: FLORIDA_AIRPORTS.KMLB,
+    liveMode: false,
+    dataMode: "modeled",
+    forecastFrame: {
+      projected_battery_pct: 0,
+    },
+  });
+  const categoryTotal = Object.values(frat.PAVE).reduce(
+    (total, category) => total + category.score,
+    0
+  );
+
+  assert.equal(Object.keys(frat.PAVE).length, 4);
+  assert.equal(frat.overall_score, Math.round(categoryTotal / 4));
+  assert.ok(frat.overall_score < 80);
+  assert.equal(frat.PAVE.Aircraft.status, "HOLD");
+  assert.equal(frat.status, "HOLD");
+  assert.equal(frat.safe_to_continue, false);
 });
 
 test("holding lap profile includes drift and estimated energy burn", () => {
@@ -181,6 +222,31 @@ test("5-bucket maneuver classifier distinguishes hold, divert, continuation and 
 
     assert.ok(result.classifications.some((item) => item.kind === "monitor"));
     assert.ok(result.classifications.some((item) => item.kind === "hold"));
+  });
+
+  test("modeled calm assessments preserve feasible maneuver buckets", () => {
+    const result = classifyHoldingAndManeuvers({
+      aircraft: AIRCRAFT_PRESETS.evtol_joby,
+      risk: {
+        status: "GO",
+        score: 0,
+        metrics: {
+          crosswind_kt: 0,
+          arrival_battery_pct: 64.6,
+        },
+        pilot_options: [],
+      },
+      dataMissing: false,
+    });
+
+    const monitor = result.classifications.find(
+      (item) => item.kind === "monitor"
+    );
+    const hold = result.classifications.find((item) => item.kind === "hold");
+    assert.equal(monitor.feasible, true);
+    assert.equal(monitor.bucket, "Must/Should Do");
+    assert.equal(hold.feasible, true);
+    assert.notEqual(hold.bucket, "Cannot Do");
   });
 
   const hold = result.classifications.find((item) => item.kind === "hold");

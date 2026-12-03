@@ -45,12 +45,41 @@ server.js /api/briefing
 - **Statewide T+90 interpolation:** `engine/statewideGrid.js` and
   `engine/statewideTimeline.js`
 - **Data acquisition and cache:** `services/weatherIngestion.js`
-- **PAVE/FRAT and five-bucket classification:** `engine/fratAutoFill.js` and
-  `engine/holdingAndManeuvers.js`
+- **PAVE/FRAT scoring:** `engine/fratAutoFill.js` averages four 0-100 categories
+  (Pilot, Aircraft, Environment, External) back to a 0-100 score.
+- **Five-bucket maneuver classification:** `engine/holdingAndManeuvers.js`
+  independently classifies pilot options by action priority and feasibility.
 - **AI endpoint and compact payload:** `server.js`, beginning at
   `/api/briefing`; look for `compactBriefingAssessment` and
   `buildFallbackBriefing`
 - **Interactive interface:** `public/index.html`
+
+## Risk-score scopes
+
+The application preserves four distinct deterministic measures:
+
+- **Current/corridor risk:** the assessed risk for the displayed timeline
+  entry.
+- **Route lookahead exposure:** the average and peak modeled hazard exposure
+  for a candidate route ahead of the aircraft.
+- **Whole-flight worst case:** the maximum of timeline segment risk and valid
+  route-lookahead peaks.
+- **FRAT/PAVE score:** preflight planning factors, including weather provenance
+  and data quality.
+
+The FRAT value averages four category scores and is therefore never a 500-point
+total. The five maneuver buckets are ordinal option labels, not five score
+components. Overall FRAT status can still be HOLD below an 80-point average when
+a critical category imposes a safety hard stop.
+
+These measures retain separate labels in the UI and briefing. A current risk
+of `0` can coexist with a later route-lookahead peak of `86`, while the
+whole-flight value represents that later exposure.
+
+Explicit canned and custom scenarios are modeled data, not missing live data.
+They receive normal deterministic scores. Missing or expired required live
+telemetry still creates a conservative HOLD, and hard aircraft or reserve
+stops remain independent of the briefing model.
 
 ## `/api/briefing` contract
 
@@ -101,7 +130,7 @@ Gemini cannot:
 - modify the browser or simulation state.
 
 The prompt explicitly requires preserving supplied values and labeling
-current/corridor, statewide peak, whole-flight, and FRAT scopes separately.
+current/corridor, route-lookahead, whole-flight, and FRAT scopes separately.
 
 ## Responsible-AI behavior
 

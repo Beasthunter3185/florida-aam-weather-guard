@@ -3613,6 +3613,91 @@ function buildPilotOptions({
   };
 }
 
+export function classifyRiskScore(score) {
+  const normalizedScore = Math.min(
+    100,
+    Math.max(0, Math.round(safeNum(score, 0)))
+  );
+  if (normalizedScore <= 30) {
+    return {
+      score: normalizedScore,
+      status: "GO",
+      action: "Nominal corridor conditions. Proceed as planned.",
+    };
+  }
+  if (normalizedScore <= 60) {
+    return {
+      score: normalizedScore,
+      status: "CAUTION",
+      action:
+        "Monitor gusts/battery burn; verify reserve margin or consider early skirt.",
+    };
+  }
+  if (normalizedScore <= 80) {
+    return {
+      score: normalizedScore,
+      status: "REROUTE / DIVERT",
+      action:
+        "Corridor limits exceeded. Evaluate storm skirt battery margin or divert to alternate.",
+    };
+  }
+  return {
+    score: normalizedScore,
+    status: "NO-GO / HOLD",
+    action:
+      "Severe hazard. Hold or abort/reroute with human pilot/dispatcher approval.",
+  };
+}
+
+export function deriveWholeFlightWorstCase(timeline = [], fallback = null) {
+  let worstCase = fallback
+    ? {
+        ...fallback,
+        risk: { ...fallback.risk },
+      }
+    : null;
+
+  for (const stepRecord of timeline) {
+    const currentRisk = stepRecord?.risk || {};
+    const currentScore = Number(currentRisk.score) || 0;
+    const lookaheadPeak = Number(currentRisk.forecast_peak_hazard_index) || 0;
+    const candidateScore = Math.max(0, currentScore, lookaheadPeak);
+    const existingScore = Math.max(
+      0,
+      Number(worstCase?.risk?.score) || 0
+    );
+    if (!worstCase || candidateScore > existingScore) {
+      const classification = classifyRiskScore(candidateScore);
+      worstCase = {
+        ...stepRecord,
+        risk: {
+          ...currentRisk,
+          score: classification.score,
+          status: classification.status,
+          action: `${classification.action} Peak includes route lookahead hazard exposure.`,
+          scope: "whole-flight",
+          current_corridor_risk: currentScore,
+          route_lookahead_peak_risk: lookaheadPeak,
+        },
+      };
+    }
+  }
+
+  if (worstCase?.risk && !worstCase.risk.scope) {
+    worstCase = {
+      ...worstCase,
+      risk: {
+        ...worstCase.risk,
+        scope: "whole-flight",
+        current_corridor_risk: Number(worstCase.risk.score) || 0,
+        route_lookahead_peak_risk:
+          Number(worstCase.risk.forecast_peak_hazard_index) || 0,
+      },
+    };
+  }
+  return worstCase;
+}
+
 export function computeSegmentRisk({
   aircraft,
   weather,
@@ -3883,24 +3968,7 @@ export function computeSegmentRisk({
       ? Math.min(35, Math.round(threeDimensional.score * 0.25))
       : 0;
 
-  let status;
-  let action;
-  if (score <= 30) {
-    status = "GO";
-    action = "Nominal corridor conditions. Proceed as planned.";
-  } else if (score <= 60) {
-    status = "CAUTION";
-    action =
-      "Monitor gusts/battery burn; verify reserve margin or consider early skirt.";
-  } else if (score <= 80) {
-    status = "REROUTE / DIVERT";
-    action =
-      "Corridor limits exceeded. Evaluate storm skirt battery margin or divert to alternate.";
-  } else {
-    status = "NO-GO / HOLD";
-    action =
-      "Severe hazard. Hold or abort/reroute with human pilot/dispatcher approval.";
-  }
+  const { status, action } = classifyRiskScore(score);
 
   const {
     options,
@@ -4259,11 +4327,17 @@ export function simulateFlightTimeline({
     }
   }
 
+  const wholeFlightWorstCase = deriveWholeFlightWorstCase(
+    timeline,
+    worstStep
+  );
+
   return {
     step_minutes: safeStep,
     action_threshold: safeThreshold,
     total_flight_minutes: totalFlightMinutes,
     worst_case: worstStep,
+    whole_flight_worst_case: wholeFlightWorstCase,
     timeline,
   };
 }

@@ -164,7 +164,9 @@ test("public UX exposes one aircraft selector, exact legend ranges, replay, and 
   assert.ok(html.includes('class="infeasible-options"'));
   assert.ok(html.includes("current_corridor_risk"));
   assert.ok(html.includes('autocomplete="off"'));
-  assert.ok(html.includes("Average risk"));
+  assert.ok(html.includes("Route lookahead average exposure"));
+  assert.ok(html.includes("Current corridor risk"));
+  assert.ok(html.includes("resolveDecisionPromptPause"));
   assert.ok(html.includes('id="closeMapDetailBtn"'));
   assert.ok(html.includes("seekStatewideMinute"));
   assert.ok(html.includes("isStatewideFrameReady"));
@@ -252,7 +254,7 @@ test("briefing model is a downstream deterministic summarizer only", async () =>
   assert.ok(server.includes("Summarize only the deterministic assessment below"));
   assert.ok(server.includes("Do NOT calculate, infer, rank, or change"));
   assert.ok(server.includes('source: "deterministic-fallback"'));
-  assert.ok(server.includes("statewide_peak_risk"));
+  assert.ok(server.includes("whole_flight_peak_risk"));
   assert.ok(server.includes("Whole-flight worst-case"));
   assert.ok(server.includes("Downstream summarizer endpoint"));
 });

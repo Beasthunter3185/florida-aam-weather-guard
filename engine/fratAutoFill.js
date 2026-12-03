@@ -34,6 +34,7 @@ export function buildPreflightFRAT({
   forecastFrame = null,
   candidateAirports = [],
   liveMode = false,
+  dataMode = liveMode ? "live" : "missing",
   weatherEventCount = 0,
   now = Date.now(),
 }) {
@@ -103,9 +104,13 @@ export function buildPreflightFRAT({
 
   const environmentFactors = [];
   let environmentScore = 5;
-  if (!liveMode) {
-    environmentFactors.push("Live/cached weather products are not selected; assessment is canned or calm.");
+  if (dataMode === "missing") {
+    environmentFactors.push("Required live/cached weather products are unavailable.");
     environmentScore = 100;
+  } else if (dataMode === "modeled") {
+    environmentFactors.push(
+      "Modeled or canned weather is available for this educational scenario; live operational freshness is not implied."
+    );
   } else {
     for (const airport of airportRecords) {
       if (!airport) continue;
@@ -197,9 +202,11 @@ export function buildPreflightFRAT({
   score += externalScore;
 
   const pirepAbsent = pireps.length === 0;
+  // PAVE has four 0-100 categories. Normalize their total to one 0-100 score;
+  // status also preserves category-level HOLD hard stops.
   const overallScore = Math.round(score / 4);
   const holdRequired =
-    !liveMode ||
+    dataMode === "missing" ||
     environmentScore >= 80 ||
     aircraftScore >= 80 ||
     externalScore >= 80 ||
@@ -214,6 +221,7 @@ export function buildPreflightFRAT({
     overall_score: overallScore,
     status: holdRequired ? "HOLD" : riskStatus(overallScore),
     safe_to_continue: !holdRequired,
+    data_mode: dataMode,
     origin: selectedOrigin
       ? {
           code: selectedOrigin.icao || selectedOrigin.code,

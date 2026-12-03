@@ -9,6 +9,7 @@ import {
   classifyReportTiming,
   classifyModeledCellTiming,
   evaluatePlaybackPrompt,
+  resolveDecisionPromptPause,
   verticalClearanceFt,
 } from "../engine/weatherState.js";
 import {
@@ -18,6 +19,7 @@ import {
   DEFAULT_SIM_STEP_MINUTES,
   FLORIDA_STATIONS,
   computeSegmentRisk,
+  deriveWholeFlightWorstCase,
   destinationPoint,
   estimateAircraftResilience,
   evaluateCandidateAirports,
@@ -183,6 +185,28 @@ test("playback prompts distinguish threshold, cell entry, and new actionable loo
   assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous }).reason, "preemptive-hazard");
   assert.equal(evaluatePlaybackPrompt({ entry: forecast, previous: { ...previous, forecastIds: ["B"] } }).shouldPrompt, false);
   assert.equal(evaluatePlaybackPrompt({ entry: { risk: { score: 0, status: "HOLD", triggers: [] } }, previous }).reason, "hard-stop");
+});
+
+test("initial and playback prompts both honor the pause setting", () => {
+  const initial = resolveDecisionPromptPause({
+    shouldPrompt: true,
+    pauseEnabled: true,
+    fromPlayback: false,
+  });
+  const playback = resolveDecisionPromptPause({
+    shouldPrompt: true,
+    pauseEnabled: true,
+    fromPlayback: true,
+  });
+  const disabled = resolveDecisionPromptPause({
+    shouldPrompt: true,
+    pauseEnabled: false,
+    fromPlayback: true,
+  });
+
+  assert.deepEqual(initial, { pause: true, stopPlayback: false });
+  assert.deepEqual(playback, { pause: true, stopPlayback: true });
+  assert.deepEqual(disabled, { pause: false, stopPlayback: false });
 });
 
 test("playback prompts cluster same-type cells and cool down minor shifts", () => {
@@ -1488,6 +1512,27 @@ test("current step risk and forecast peak risk have separate labels", () => {
   assert.match(labels.currentLabel, /5\/100/);
   assert.match(labels.peakLabel, /Lookahead Peak/);
   assert.match(labels.peakLabel, /51\/100/);
+});
+
+test("whole-flight worst case includes route lookahead exposure without overwriting current risk", () => {
+  const currentEntry = {
+    time_minute: 0,
+    risk: {
+      score: 0,
+      status: "GO",
+      action: "Nominal corridor conditions.",
+      forecast_peak_hazard_index: 86,
+    },
+  };
+  const wholeFlight = deriveWholeFlightWorstCase([currentEntry]);
+
+  assert.equal(currentEntry.risk.score, 0);
+  assert.equal(currentEntry.risk.status, "GO");
+  assert.equal(wholeFlight.risk.scope, "whole-flight");
+  assert.equal(wholeFlight.risk.current_corridor_risk, 0);
+  assert.equal(wholeFlight.risk.route_lookahead_peak_risk, 86);
+  assert.equal(wholeFlight.risk.score, 86);
+  assert.equal(wholeFlight.risk.status, "NO-GO / HOLD");
 });
 
 test("arrival locks the flight and cumulative reserve blocks looping detours", () => {

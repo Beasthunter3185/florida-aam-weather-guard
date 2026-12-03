@@ -745,6 +745,7 @@ app.post("/api/assess", async (req, res) => {
         alternate: cleanAlternate ? getAirport(cleanAlternate) : null,
         metarsByStation: {},
         liveMode: false,
+        dataMode: "missing",
         weatherEventCount: effectiveWeatherEvents.length,
       });
       const maneuvers = classifyHoldingAndManeuvers({
@@ -802,7 +803,9 @@ app.post("/api/assess", async (req, res) => {
     cruiseAltitudeFt: safeCruiseAltitudeFt,
   });
 
-  const risk = simulation.worst_case
+  const risk = simulation.whole_flight_worst_case
+    ? simulation.whole_flight_worst_case.risk
+    : simulation.worst_case
     ? simulation.worst_case.risk
     : computeSegmentRisk({
         aircraft,
@@ -925,8 +928,17 @@ app.post("/api/assess", async (req, res) => {
         : null,
     candidateAirports: airportEvaluations,
     liveMode: usesLiveZones,
+    dataMode: usesLiveZones ? "live" : "modeled",
     weatherEventCount: effectiveWeatherEvents.length,
   });
+  const requiredWeatherDataMissing =
+    usesLiveZones &&
+    (
+      String(risk.status || "").includes("SAFE DEFAULT") ||
+      preflightFRAT.PAVE?.Environment?.factors?.some((factor) =>
+        /unavailable|stale|expired/i.test(factor)
+      )
+    );
   const maneuverClassification = classifyHoldingAndManeuvers({
     aircraft,
     risk,
@@ -935,9 +947,7 @@ app.post("/api/assess", async (req, res) => {
         ? forecastFrames[0]
         : null,
     candidateAirports: airportEvaluations,
-    dataMissing:
-      !usesLiveZones ||
-      preflightFRAT.status === "HOLD",
+    dataMissing: requiredWeatherDataMissing,
   });
 
   res.json({
@@ -1100,8 +1110,8 @@ function compactBriefingAssessment(input) {
         input.scoped_risk?.current_corridor_status,
         40
       ),
-      statewide_peak_risk: briefingNumber(
-        input.scoped_risk?.statewide_peak_risk
+      whole_flight_peak_risk: briefingNumber(
+        input.scoped_risk?.whole_flight_peak_risk
       ),
       frat_score: briefingNumber(input.scoped_risk?.frat_score),
       frat_status: briefingText(input.scoped_risk?.frat_status, 40),
@@ -1340,7 +1350,7 @@ function buildFallbackBriefing(assessment) {
   const scopedRiskText =
     scopedRisk.current_corridor_risk !== null &&
     scopedRisk.current_corridor_risk !== undefined
-      ? ` Scope check: current/corridor risk ${scopedRisk.current_corridor_risk}/100 (${scopedRisk.current_corridor_status || "status unavailable"}); statewide peak risk ${scopedRisk.statewide_peak_risk ?? "unavailable"}/100; FRAT ${scopedRisk.frat_score ?? "unavailable"}/100 (${scopedRisk.frat_status || "status unavailable"}). These are separate deterministic measures.`
+      ? ` Scope check: current/corridor risk ${scopedRisk.current_corridor_risk}/100 (${scopedRisk.current_corridor_status || "status unavailable"}); whole-flight peak risk ${scopedRisk.whole_flight_peak_risk ?? "unavailable"}/100; FRAT ${scopedRisk.frat_score ?? "unavailable"}/100 (${scopedRisk.frat_status || "status unavailable"}). These are separate deterministic measures.`
       : "";
   const eventsText =
     current?.active_events?.length > 0
@@ -1354,7 +1364,7 @@ function buildFallbackBriefing(assessment) {
   const overallText =
     assessment.overall_risk?.score !== null &&
     assessment.overall_risk?.score !== undefined
-      ? ` Whole-flight worst-case assessment is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}); this is not the statewide peak score.`
+      ? ` Whole-flight worst-case assessment is ${assessment.overall_risk.score}/100 (${assessment.overall_risk.status || "status unavailable"}); it is separate from the current timeline entry.`
       : "";
   const weatherProducts = assessment.weather_products;
   const frame = weatherProducts?.current_frame;
@@ -1450,7 +1460,7 @@ app.post("/api/briefing", async (req, res) => {
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
     "You are an aviation safety assistant summarizing a deterministic flight risk calculation for an AAM or GA flight dispatcher/pilot.",
-    "Summarize only the deterministic assessment below. Do NOT calculate, infer, rank, or change any score, status, route, altitude, or recommendation. Preserve every supplied number exactly and always label scope: current/corridor risk, statewide peak risk, whole-flight peak, and FRAT score are separate measures. Never combine them into a single GO/NO-GO claim. If a field is unavailable, say unavailable. Keep the response concise: current risk, whole-flight/statewide peaks, deterministic recommendation, weather freshness, and required caveats. Distinguish observed weather, regional proxies, and forecasts. Never describe absent PIREPs as proof of clear air. Human pilot approval is required.",
+    "Summarize only the deterministic assessment below. Do NOT calculate, infer, rank, or change any score, status, route, altitude, or recommendation. Preserve every supplied number exactly and always label scope: current/corridor risk, route-lookahead exposure, whole-flight peak, and FRAT score are separate measures. Never combine them into a single GO/NO-GO claim. If a field is unavailable, say unavailable. Keep the response concise: current risk, route and whole-flight peaks, deterministic recommendation, weather freshness, and required caveats. Distinguish observed weather, regional proxies, and forecasts. Never describe absent PIREPs as proof of clear air. Human pilot approval is required.",
     JSON.stringify(assessment),
   ].join("\n");
 
