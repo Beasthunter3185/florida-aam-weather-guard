@@ -148,6 +148,35 @@ such as current/corridor risk, whole-flight peak, route choices, FRAT, and
 airport state. It cannot alter a score, select a route, or overwrite assessment
 state.
 
+## AI tools and acknowledgments
+
+This project was built during the hackathon with the assistance of AI tools
+and open software and data services:
+
+- **GitHub Copilot using the Copilot SDK in VS Code** assisted with
+  implementation, debugging, refactoring, automated tests, and documentation.
+  Repository code, validation, configuration, and final integration were
+  reviewed and executed by the project team.
+- **Google Gemini** is integrated through the `@google/genai` SDK for the
+  optional AI Plain-English Flight Briefing. Gemini receives completed
+  deterministic assessment fields and does not calculate scores, select
+  routes, determine feasibility, or override a safe HOLD.
+- **AviationWeather.gov** provides the live METAR, TAF, PIREP, G-AIRMET, and
+  SIGMET source data.
+- **Leaflet** provides the interactive map, with base map tiles and map data
+  supplied by the configured tile provider. The browser currently uses
+  OpenStreetMap tiles through OpenStreetMap's public tile service.
+- **Express** provides the Node.js HTTP application, and Node's built-in test
+  runner supports the deterministic test suite.
+- **NOAA MRMS** is an optional integration boundary. The repository accepts a
+  decoded GeoJSON radar-cell feed, but the raw GRIB2 decoder and deployed MRMS
+  provider are not included.
+
+The project also depends on the software packages listed in
+[`package.json`](package.json). No AI tool or model replaces the application's
+deterministic assessment code, its data-provenance labels, or human pilot
+approval.
+
 ## Data sources and freshness
 
 The app uses AviationWeather.gov feeds for METAR, TAF, PIREP, G-AIRMET, and

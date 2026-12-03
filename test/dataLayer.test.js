@@ -287,6 +287,10 @@ test("setup and data-flow documentation is present", async () => {
   assert.ok(readme.includes("http://127.0.0.1:8080"));
   assert.ok(readme.includes("Educational prototype only"));
   assert.ok(readme.includes("GEMINI_API_KEY"));
+  assert.ok(readme.includes("AI tools and acknowledgments"));
+  assert.ok(readme.includes("GitHub Copilot using the Copilot SDK in VS Code"));
+  assert.ok(readme.includes("@google/genai"));
+  assert.ok(readme.includes("AviationWeather.gov"));
   assert.ok(architecture.includes("/api/briefing"));
   assert.ok(architecture.includes("Gemini cannot"));
   assert.ok(pipeline.includes("MRMS/GRIB2 boundary"));
